@@ -1,0 +1,282 @@
+// logger.c
+#include "logger.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <time.h>
+#include <io.h>
+#include <fcntl.h>
+
+// 模块内部状态
+static LoggerConfig g_config;
+static FILE* g_logFile = NULL;
+static CRITICAL_SECTION g_cs;
+
+// 内部辅助函数
+static void GetCurrentTimeString(WCHAR* buffer, int bufferSize) {
+    if (!buffer || bufferSize <= 0) return;
+
+    time_t now;
+    time(&now);
+    struct tm* tm_info = localtime(&now);
+
+    if (tm_info) {
+        swprintf(buffer, bufferSize,
+            L"%04d-%02d-%02d %02d:%02d:%02d",
+            tm_info->tm_year + 1900,
+            tm_info->tm_mon + 1,
+            tm_info->tm_mday,
+            tm_info->tm_hour,
+            tm_info->tm_min,
+            tm_info->tm_sec);
+    }
+    else {
+        wcscpy(buffer, L"0000-00-00 00:00:00");
+    }
+}
+
+static const WCHAR* GetLevelString(LogLevel level) {
+    switch (level) {
+    case LOG_LEVEL_DEBUG: return L"DEBUG";
+    case LOG_LEVEL_INFO:  return L"INFO";
+    case LOG_LEVEL_WARN:  return L"WARN";
+    case LOG_LEVEL_ERROR: return L"ERROR";
+    case LOG_LEVEL_FATAL: return L"FATAL";
+    default: return L"UNKNOWN";
+    }
+}
+
+static WORD GetConsoleColor(LogLevel level) {
+    switch (level) {
+    case LOG_LEVEL_DEBUG: return FOREGROUND_BLUE | FOREGROUND_GREEN;
+    case LOG_LEVEL_INFO:  return FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_RED;
+    case LOG_LEVEL_WARN:  return FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_INTENSITY;
+    case LOG_LEVEL_ERROR: return FOREGROUND_RED | FOREGROUND_INTENSITY;
+    case LOG_LEVEL_FATAL: return BACKGROUND_RED | FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY;
+    default: return FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE;
+    }
+}
+
+static void SetConsoleColor(WORD color) {
+    if (g_config.useColor) {
+        HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
+        SetConsoleTextAttribute(hConsole, color);
+    }
+}
+
+static void ResetConsoleColor(void) {
+    if (g_config.useColor) {
+        SetConsoleColor(FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE);
+    }
+}
+
+static void FormatLogMessage(WCHAR* buffer, int bufferSize,
+    LogLevel level, const WCHAR* module,
+    const WCHAR* message) {
+    int pos = 0;
+
+    if (g_config.showTimestamp) {
+        WCHAR timeStr[32];
+        GetCurrentTimeString(timeStr, 32);
+        pos += swprintf(buffer + pos, bufferSize - pos, L"[%s] ", timeStr);
+    }
+
+    if (g_config.showLevel) {
+        const WCHAR* levelStr = GetLevelString(level);
+        pos += swprintf(buffer + pos, bufferSize - pos, L"%-6s ", levelStr);
+    }
+
+    if (g_config.showModule && module) {
+        pos += swprintf(buffer + pos, bufferSize - pos, L"[%s] ", module);
+    }
+
+    wcscpy(buffer + pos, message);
+}
+
+// API实现
+BOOL Logger_Init(const LoggerConfig* config) {
+    if (!config) return FALSE;
+
+    memcpy(&g_config, config, sizeof(LoggerConfig));
+    InitializeCriticalSection(&g_cs);
+
+    _setmode(_fileno(stdout), _O_U16TEXT);
+    _setmode(_fileno(stderr), _O_U16TEXT);
+    _setmode(_fileno(stdin), _O_U16TEXT);  // 宽字符模式
+    //SetConsoleCP(CP_UTF8);                 // 设置控制台输入代码页为UTF-8
+    //SetConsoleOutputCP(CP_UTF8);           // 设置控制台输出代码页为UTF-8
+
+    if ((g_config.target & LOG_TARGET_FILE) && g_config.logFile[0]) {
+        g_logFile = _wfopen(g_config.logFile, L"a, ccs=UTF-8");
+        if (!g_logFile) {
+            g_config.target = LOG_TARGET_CONSOLE;
+            return FALSE;
+        }
+
+        fwprintf(g_logFile, L"\n\n========== 新会话开始 ==========\n");
+
+        WCHAR timeStr[32];
+        GetCurrentTimeString(timeStr, 32);
+        fwprintf(g_logFile, L"时间: %s\n", timeStr);
+        fwprintf(g_logFile, L"===============================\n\n");
+    }
+
+    LOG_INFO(L"LOGGER", L"日志模块初始化完成");
+    return TRUE;
+}
+
+void Logger_Shutdown(void) {
+    LOG_INFO(L"LOGGER", L"日志模块关闭");
+
+    if (g_logFile) {
+        fclose(g_logFile);
+        g_logFile = NULL;
+    }
+
+    DeleteCriticalSection(&g_cs);
+    ResetConsoleColor();
+}
+
+void Logger_SetLevel(LogLevel level) {
+    EnterCriticalSection(&g_cs);
+    g_config.level = level;
+    LeaveCriticalSection(&g_cs);
+
+    LOG_INFO(L"LOGGER", L"日志级别设置为: %d", level);
+}
+
+void Logger_SetTarget(LogTarget target) {
+    EnterCriticalSection(&g_cs);
+    g_config.target = target;
+    LeaveCriticalSection(&g_cs);
+
+    LOG_INFO(L"LOGGER", L"日志输出目标设置为: %d", target);
+}
+
+BOOL Logger_SetLogFile(const WCHAR* filename) {
+    if (!filename) return FALSE;
+
+    EnterCriticalSection(&g_cs);
+
+    if (g_logFile) {
+        fclose(g_logFile);
+        g_logFile = NULL;
+    }
+
+    wcscpy(g_config.logFile, filename);
+
+    if (g_config.target & LOG_TARGET_FILE) {
+        g_logFile = _wfopen(filename, L"a, ccs=UTF-8");
+        if (!g_logFile) {
+            g_config.target &= ~LOG_TARGET_FILE;
+            LeaveCriticalSection(&g_cs);
+            return FALSE;
+        }
+    }
+
+    LeaveCriticalSection(&g_cs);
+    LOG_INFO(L"LOGGER", L"日志文件设置为: %s", filename);
+    return TRUE;
+}
+
+void Logger_Log(LogLevel level, const WCHAR* module, const WCHAR* format, ...) {
+    if (level < g_config.level) return;
+
+    EnterCriticalSection(&g_cs);
+
+    WCHAR message[1024];
+    va_list args;
+    va_start(args, format);
+    _vsnwprintf(message, 1024, format, args);
+    va_end(args);
+
+    WCHAR logLine[2048];
+    FormatLogMessage(logLine, 2048, level, module, message);
+
+    if (g_config.target & LOG_TARGET_CONSOLE) {
+        SetConsoleColor(GetConsoleColor(level));
+        wprintf(L"%s\n", logLine);
+        ResetConsoleColor();
+    }
+
+    if ((g_config.target & LOG_TARGET_FILE) && g_logFile) {
+        fwprintf(g_logFile, L"%s\n", logLine);
+        fflush(g_logFile);
+    }
+
+    LeaveCriticalSection(&g_cs);
+}
+
+void Logger_Debug(const WCHAR* module, const WCHAR* message) {
+    Logger_Log(LOG_LEVEL_DEBUG, module, L"%s", message);
+}
+
+void Logger_Info(const WCHAR* module, const WCHAR* message) {
+    Logger_Log(LOG_LEVEL_INFO, module, L"%s", message);
+}
+
+void Logger_Warn(const WCHAR* module, const WCHAR* message) {
+    Logger_Log(LOG_LEVEL_WARN, module, L"%s", message);
+}
+
+void Logger_Error(const WCHAR* module, const WCHAR* message) {
+    Logger_Log(LOG_LEVEL_ERROR, module, L"%s", message);
+}
+
+void Logger_Separator(void) {
+    EnterCriticalSection(&g_cs);
+
+    const WCHAR* separator = L"------------------------------------------------";
+
+    if (g_config.target & LOG_TARGET_CONSOLE) {
+        wprintf(L"%s\n", separator);
+    }
+
+    if ((g_config.target & LOG_TARGET_FILE) && g_logFile) {
+        fwprintf(g_logFile, L"%s\n", separator);
+    }
+
+    LeaveCriticalSection(&g_cs);
+}
+
+void Logger_Section(const WCHAR* title) {
+    EnterCriticalSection(&g_cs);
+
+    Logger_Separator();
+
+    WCHAR formatted[256];
+    swprintf(formatted, 256, L"  %s  ", title);
+
+    if (g_config.target & LOG_TARGET_CONSOLE) {
+        SetConsoleColor(FOREGROUND_BLUE | FOREGROUND_INTENSITY);
+        wprintf(L"%s\n", formatted);
+        ResetConsoleColor();
+    }
+
+    if ((g_config.target & LOG_TARGET_FILE) && g_logFile) {
+        fwprintf(g_logFile, L"%s\n", formatted);
+    }
+
+    Logger_Separator();
+
+    LeaveCriticalSection(&g_cs);
+}
+
+void Logger_Progress(const WCHAR* operation, int current, int total) {
+    if (total <= 0) return;
+
+    EnterCriticalSection(&g_cs);
+
+    int percent = (current * 100) / total;
+
+    if (percent % 10 == 0 || current == total) {
+        WCHAR message[256];
+        swprintf(message, 256, L"%s: %d/%d (%d%%)", operation, current, total, percent);
+
+        Logger_Log(LOG_LEVEL_INFO, L"PROGRESS", L"%s", message);
+    }
+
+    LeaveCriticalSection(&g_cs);
+}
+

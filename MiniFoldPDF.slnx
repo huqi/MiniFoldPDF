@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="MiniFoldPDF.vcxproj" Id="f8e266e8-fee2-4ee1-8301-bc10c7ec94b0" />
+</Solution>

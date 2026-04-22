@@ -1,0 +1,486 @@
+// image_collector.c
+#include "image_collector.h"
+#include "pdf_generator.h"
+#include "utils.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+#include <locale.h>
+#include <io.h>
+#include <fcntl.h>
+
+
+
+#define MODULE_IC L"IMAGE_COLLECTOR"
+
+// ==================== 内部辅助函数声明 ====================
+static BOOL IsImageFileW(const WCHAR* filename);
+static int NaturalCompareW(const WCHAR* a, const WCHAR* b);
+static void SortImagesNaturalW(DirectoryInfo* dir);
+static BOOL AddImageToDirectoryW(DirectoryInfo* dir, const WCHAR* filename);
+static DirectoryInfo* FindOrCreateDirectoryW(ImageCollector* collector, const WCHAR* path);
+static void RecursiveScanDirectoryW(ImageCollector* collector, const WCHAR* path);
+
+// ==================== 内部辅助函数实现 ====================
+
+// 检查是否为图片文件
+static BOOL IsImageFileW(const WCHAR* filename) {
+    if (!filename || filename[0] == L'\0') return FALSE;
+
+    const WCHAR* dot = wcsrchr(filename, L'.');
+    if (!dot || dot == filename) return FALSE;
+
+    WCHAR ext[16] = { 0 };
+    const WCHAR* p = dot + 1;
+    int i = 0;
+    while (*p && i < 15) {
+        ext[i++] = towlower(*p++);
+    }
+    ext[i] = L'\0';
+
+    // 推荐的扩展列表
+    const WCHAR* supported[] = { 
+        L"jpg", L"jpeg", L"png", L"gif", L"bmp", 
+        L"webp", L"tiff", L"tif", L"ico", L"avif" 
+    };
+
+    for (int j = 0; j < sizeof(supported) / sizeof(supported[0]); j++) {
+        if (wcscmp(ext, supported[j]) == 0) return TRUE;
+    }
+    return FALSE;
+}
+
+// 自然排序比较函数
+static int NaturalCompareW(const WCHAR* a, const WCHAR* b) {
+    if (!a || !b) return 0;
+
+    while (*a && *b) {
+        while (*a == L'0') a++;
+        while (*b == L'0') b++;
+
+        if (iswdigit(*a) && iswdigit(*b)) {
+            long numA = wcstol(a, (WCHAR**)&a, 10);
+            long numB = wcstol(b, (WCHAR**)&b, 10);
+            if (numA < numB) return -1;
+            if (numA > numB) return 1;
+        }
+        else {
+            WCHAR ca = towlower(*a);
+            WCHAR cb = towlower(*b);
+            if (ca < cb) return -1;
+            if (ca > cb) return 1;
+            a++;
+            b++;
+        }
+    }
+
+    if (*a) return 1;
+    if (*b) return -1;
+    return 0;
+}
+
+// 对目录中的图片进行自然排序
+static void SortImagesNaturalW(DirectoryInfo* dir) {
+    if (!dir || dir->imageCount <= 1) return;
+
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"开始排序目录: %s (%d个文件)",
+        dir->path, dir->imageCount);
+
+    for (int i = 0; i < dir->imageCount - 1; i++) {
+        for (int j = 0; j < dir->imageCount - i - 1; j++) {
+            if (NaturalCompareW(dir->images[j].fileName, dir->images[j + 1].fileName) > 0) {
+                ImageInfo temp = dir->images[j];
+                dir->images[j] = dir->images[j + 1];
+                dir->images[j + 1] = temp;
+            }
+        }
+    }
+
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"目录排序完成: %s", dir->path);
+}
+
+// 为目录添加图片
+static BOOL AddImageToDirectoryW(DirectoryInfo* dir, const WCHAR* filename) {
+    if (!dir || !filename) return FALSE;
+
+    if (dir->imageCount >= 10000) {
+        LOG_WARN(MODULE_IMAGE_COLLECTOR, L"目录 %s 图片数量达到上限", dir->path);
+        return FALSE;
+    }
+
+    wcsncpy(dir->images[dir->imageCount].fileName, filename, IC_MAX_FILENAME - 1);
+    dir->images[dir->imageCount].fileName[IC_MAX_FILENAME - 1] = L'\0';
+
+    dir->imageCount++;
+    return TRUE;
+}
+
+// 查找或创建目录条目
+static DirectoryInfo* FindOrCreateDirectoryW(ImageCollector* collector, const WCHAR* path) {
+    if (!collector || !path) return NULL;
+
+    for (int i = 0; i < collector->dirCount; i++) {
+        if (wcscmp(collector->directories[i].path, path) == 0) {
+            return &collector->directories[i];
+        }
+    }
+
+    if (collector->dirCount >= 1000) {
+        LOG_ERROR(MODULE_IMAGE_COLLECTOR, L"目录数量达到上限");
+        return NULL;
+    }
+
+    DirectoryInfo* dir = &collector->directories[collector->dirCount];
+
+    wcsncpy(dir->path, path, IC_MAX_PATH - 1);
+    dir->path[IC_MAX_PATH - 1] = L'\0';
+
+    dir->images = (ImageInfo*)calloc(10000, sizeof(ImageInfo));
+    if (!dir->images) {
+        LOG_ERROR(MODULE_IMAGE_COLLECTOR, L"内存分配失败: %s", path);
+        return NULL;
+    }
+
+    dir->imageCount = 0;
+    collector->dirCount++;
+
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"创建新目录条目: %s", path);
+    return dir;
+}
+
+// 递归扫描目录的核心函数
+static void RecursiveScanDirectoryW(ImageCollector* collector, const WCHAR* path) {
+    WIN32_FIND_DATAW findData;
+    WCHAR searchPattern[IC_MAX_PATH];
+
+    if (wcslen(path) + 3 > IC_MAX_PATH) return;
+    swprintf(searchPattern, IC_MAX_PATH, L"%s\\*", path);
+
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"开始扫描目录: %s", path);
+
+    HANDLE hFind = FindFirstFileW(searchPattern, &findData);
+    if (hFind == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        LOG_WARN(MODULE_IMAGE_COLLECTOR, L"无法打开目录: %s (错误码: %lu)", path, err);
+        return;
+    }
+
+    DirectoryInfo* currentDir = FindOrCreateDirectoryW(collector, path);
+    if (!currentDir) {
+        FindClose(hFind);
+        return;
+    }
+
+    int filesInDir = 0;
+
+    do {
+        if (wcscmp(findData.cFileName, L".") == 0 ||
+            wcscmp(findData.cFileName, L"..") == 0) {
+            continue;
+        }
+
+        WCHAR fullPath[IC_MAX_PATH];
+        swprintf(fullPath, IC_MAX_PATH, L"%s\\%s", path, findData.cFileName);
+
+        if (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            RecursiveScanDirectoryW(collector, fullPath);
+        }
+        else {
+            if (IsImageFileW(findData.cFileName)) {
+                if (AddImageToDirectoryW(currentDir, findData.cFileName)) {
+                    collector->totalImages++;
+                    filesInDir++;
+                }
+            }
+        }
+
+    } while (FindNextFileW(hFind, &findData));
+
+    FindClose(hFind);
+
+    if (filesInDir > 0) {
+        LOG_INFO(MODULE_IMAGE_COLLECTOR,
+            L"目录扫描完成: %s, 找到 %d 个图片文件",
+            path, filesInDir);
+    }
+}
+
+// ==================== API 函数实现 ====================
+
+// 创建图片收集器
+ImageCollector* IC_Create(void) {
+    ImageCollector* collector = (ImageCollector*)calloc(1, sizeof(ImageCollector));
+    if (!collector) {
+        LOG_ERROR(L"SYSTEM", L"无法分配ImageCollector内存");
+        return NULL;
+    }
+
+    collector->directories = (DirectoryInfo*)calloc(1000, sizeof(DirectoryInfo));
+    if (!collector->directories) {
+        free(collector);
+        LOG_ERROR(L"SYSTEM", L"无法分配DirectoryInfo数组内存");
+        return NULL;
+    }
+
+    collector->dirCount = 0;
+    collector->totalImages = 0;
+    collector->rootPath[0] = L'\0';
+
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"ImageCollector创建成功");
+    return collector;
+}
+
+// 销毁图片收集器
+void IC_Destroy(ImageCollector* collector) {
+    if (!collector) return;
+
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"开始销毁ImageCollector");
+
+    for (int i = 0; i < collector->dirCount; i++) {
+        if (collector->directories[i].images) {
+            free(collector->directories[i].images);
+            collector->directories[i].images = NULL;
+        }
+    }
+
+    if (collector->directories) {
+        free(collector->directories);
+    }
+
+    free(collector);
+    LOG_DEBUG(MODULE_IMAGE_COLLECTOR, L"ImageCollector销毁完成");
+}
+
+// 收集图片（主函数）
+int IC_CollectImages(ImageCollector* collector, const WCHAR* rootPath) {
+    if (!collector || !rootPath || rootPath[0] == L'\0') {
+        LOG_ERROR(MODULE_IMAGE_COLLECTOR, L"无效参数");
+        return -1;
+    }
+
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"开始收集图片，根目录: %s", rootPath);
+    Logger_Separator();
+
+    for (int i = 0; i < collector->dirCount; i++) {
+        if (collector->directories[i].images) {
+            free(collector->directories[i].images);
+        }
+        collector->directories[i].path[0] = L'\0';
+        collector->directories[i].images = NULL;
+        collector->directories[i].imageCount = 0;
+    }
+    collector->dirCount = 0;
+    collector->totalImages = 0;
+
+    wcsncpy(collector->rootPath, rootPath, IC_MAX_PATH - 1);
+    collector->rootPath[IC_MAX_PATH - 1] = L'\0';
+
+    RecursiveScanDirectoryW(collector, rootPath);
+
+    for (int i = 0; i < collector->dirCount; i++) {
+        if (collector->directories[i].imageCount > 0) {
+            SortImagesNaturalW(&collector->directories[i]);
+        }
+    }
+
+    LOG_INFO(MODULE_IMAGE_COLLECTOR,
+        L"图片收集完成，共 %d 个目录，%d 张图片",
+        collector->dirCount, collector->totalImages);
+    Logger_Separator();
+
+    return collector->totalImages;
+}
+
+// 打印所有图片
+void IC_PrintAllImages(const ImageCollector* collector) {
+    if (!collector || collector->totalImages == 0) {
+        LOG_INFO(MODULE_IMAGE_COLLECTOR, L"没有找到图片文件");
+        return;
+    }
+
+    Logger_Section(L"图片收集结果");
+
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"根目录: %s", collector->rootPath);
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"发现 %d 个目录，共 %d 张图片",
+        collector->dirCount, collector->totalImages);
+
+    for (int d = 0; d < collector->dirCount; d++) {
+        const DirectoryInfo* dir = &collector->directories[d];
+
+        if (dir->imageCount > 0) {
+            LOG_INFO(MODULE_IMAGE_COLLECTOR,
+                L"目录 [%d]: %s (%d 张图片)",
+                d + 1, dir->path, dir->imageCount);
+
+            Logger_Separator();
+
+            for (int i = 0; i < dir->imageCount; i++) {
+                LOG_INFO(MODULE_IMAGE_COLLECTOR,
+                    L"  %3d. %s",
+                    i + 1, dir->images[i].fileName);
+            }
+
+            Logger_Separator();
+        }
+    }
+}
+
+// 打印摘要
+void IC_PrintSummary(const ImageCollector* collector) {
+    if (!collector) return;
+
+    Logger_Section(L"图片收集摘要");
+
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"根目录: %s", collector->rootPath);
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"目录总数: %d", collector->dirCount);
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"图片总数: %d", collector->totalImages);
+
+    if (collector->dirCount > 0) {
+        LOG_INFO(MODULE_IMAGE_COLLECTOR, L"各目录图片分布:");
+
+        for (int i = 0; i < collector->dirCount; i++) {
+            if (collector->directories[i].imageCount > 0) {
+                LOG_INFO(MODULE_IMAGE_COLLECTOR,
+                    L"  %-60s : %4d 张",
+                    collector->directories[i].path,
+                    collector->directories[i].imageCount);
+            }
+        }
+    }
+}
+
+// 导出到文本文件
+void IC_ExportToFile(const ImageCollector* collector, const WCHAR* filename) {
+    if (!collector || !filename) return;
+
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"开始导出到文件: %s", filename);
+
+    FILE* fp = _wfopen(filename, L"w, ccs=UTF-8");
+    if (!fp) {
+        LOG_ERROR(MODULE_IMAGE_COLLECTOR, L"无法创建文件: %s", filename);
+        return;
+    }
+
+    fwprintf(fp, L"图片收集结果 - 根目录: %s\n\n", collector->rootPath);
+    fwprintf(fp, L"目录总数: %d, 图片总数: %d\n\n",
+        collector->dirCount, collector->totalImages);
+
+    for (int d = 0; d < collector->dirCount; d++) {
+        const DirectoryInfo* dir = &collector->directories[d];
+
+        if (dir->imageCount > 0) {
+            fwprintf(fp, L"目录: %s (%d 张图片)\n", dir->path, dir->imageCount);
+            fwprintf(fp, L"%s\n", L"----------------------------------------");
+
+            for (int i = 0; i < dir->imageCount; i++) {
+                fwprintf(fp, L"%s\n", dir->images[i].fileName);
+            }
+            fwprintf(fp, L"\n");
+        }
+    }
+
+    fclose(fp);
+    LOG_INFO(MODULE_IMAGE_COLLECTOR, L"结果已导出到文件: %s", filename);
+}
+
+// 初始化日志系统
+static BOOL InitLogger(void) {
+    LoggerConfig config = { 0 };
+
+    config.level = LOG_LEVEL_INFO;
+    config.target = LOG_TARGET_CONSOLE;
+    // wcscpy(config.logFile, L"app.log");
+
+    config.useColor = TRUE;
+    config.showTimestamp = TRUE;
+    config.showLevel = TRUE;
+    config.showModule = TRUE;
+
+    return Logger_Init(&config);
+}
+
+
+void IC_Test(void) {
+
+    // 初始化日志系统
+    if (!InitLogger()) {
+        wprintf(L"无法初始化日志系统！\n");
+        return 1;
+    }
+
+    Logger_Section(L"图片收集器启动");
+    LOG_INFO(MODULE_IC, L"程序开始运行");
+
+    // 创建收集器
+    ImageCollector* collector = IC_Create();
+    if (!collector) {
+        LOG_ERROR(MODULE_IC, L"创建图片收集器失败");
+        Logger_Shutdown();
+        return 1;
+    }
+
+    LOG_INFO(MODULE_IC, L"图片收集器创建成功");
+
+    // 输入目录路径
+    WCHAR path[MAX_PATH];
+
+        
+    if (!GetPathInput(path, MAX_PATH, L"请输入要扫描的目录路径: ")) {
+        LOG_ERROR(MODULE_IC, L"输入错误");
+        IC_Destroy(collector);
+        Logger_Shutdown();
+        return 1;
+    }
+
+    // 移除换行符
+    size_t len = wcslen(path);
+    if (len > 0 && path[len - 1] == L'\n') {
+        path[len - 1] = L'\0';
+    }
+
+    // 如果用户直接按回车，使用当前目录
+    if (path[0] == L'\0') {
+        GetCurrentDirectoryW(MAX_PATH, path);
+    }
+
+
+    LOG_INFO(MODULE_IC, L"开始扫描目录: %s", path);
+    Logger_Separator();
+
+    // 收集图片
+    int result = IC_CollectImages(collector, path);
+
+    if (result < 0) {
+        LOG_ERROR(MODULE_IC, L"扫描失败！");
+    }
+    else if (result == 0) {
+        LOG_WARN(MODULE_IC, L"没有找到图片文件");
+    }
+    else {
+        LOG_INFO(MODULE_IC, L"扫描完成！找到 %d 张图片", result);
+        Logger_Separator();
+
+        // 打印摘要
+        IC_PrintSummary(collector);
+        IC_PrintAllImages(collector);
+
+    }
+
+
+    IC_GeneratePDFs(collector); // 开始生成 PDF
+    // 清理
+    IC_Destroy(collector);
+    LOG_INFO(MODULE_IC, L"图片收集器已释放");
+
+    Logger_Separator();
+    LOG_INFO(MODULE_IC, L"程序结束");
+
+    // 关闭日志系统
+    Logger_Shutdown();
+
+    // 等待用户按键
+    wprintf(L"按任意键退出...");
+    _getwch();
+
+}
