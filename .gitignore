@@ -39,3 +39,9 @@
 *.vspx
 *.cachefile
 *.db
+
+x64/
+Debug/
+Release/
+*.obj
+*.module.json.command
