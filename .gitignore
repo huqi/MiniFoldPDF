@@ -45,3 +45,4 @@ Debug/
 Release/
 *.obj
 *.module.json.command
+image_list.txt
