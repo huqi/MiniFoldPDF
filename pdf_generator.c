@@ -59,7 +59,15 @@ static BOOL IsCompressionWorthwhile(ULONGLONG originalSize, ULONG compressedSize
     return originalSize - compressedSize >= requiredSavings;
 }
 
-static HPDF_Image TryLoadCompressedImage(HPDF_Doc pdf, const WCHAR* path, const WCHAR* fileName) {
+static HPDF_Image TryLoadCompressedImage(
+    HPDF_Doc pdf,
+    const WCHAR* path,
+    const WCHAR* fileName,
+    ULONGLONG* originalSizeOut,
+    ULONGLONG* compressedSizeOut) {
+    if (originalSizeOut) *originalSizeOut = 0;
+    if (compressedSizeOut) *compressedSizeOut = 0;
+
     BYTE* jpegData = NULL;
     ULONG jpegSize = 0;
     IC_CompressionResult result = IC_EncodeOpaqueImageAsJpeg(path, &jpegData, &jpegSize);
@@ -88,8 +96,8 @@ static HPDF_Image TryLoadCompressedImage(HPDF_Doc pdf, const WCHAR* path, const 
 
     HPDF_Image image = HPDF_LoadJpegImageFromMem(pdf, jpegData, jpegSize);
     if (image) {
-        LOG_INFO(MODULE_PDF, L"Image compressed: %ls (%llu -> %lu bytes, JPEG quality 88)",
-            fileName, originalSize, jpegSize);
+        if (originalSizeOut) *originalSizeOut = originalSize;
+        if (compressedSizeOut) *compressedSizeOut = jpegSize;
     }
     else {
         LOG_WARN(MODULE_PDF, L"Could not add compressed image to PDF; keeping original: %ls", fileName);
@@ -97,6 +105,24 @@ static HPDF_Image TryLoadCompressedImage(HPDF_Doc pdf, const WCHAR* path, const 
 
     free(jpegData);
     return image;
+}
+
+static const WCHAR* GetRelativeImagePath(
+    const WCHAR* rootPath,
+    const WCHAR* imagePath,
+    WCHAR* relativePath,
+    int relativePathCount) {
+    size_t rootLength = wcslen(rootPath);
+    if (rootLength > 0 && _wcsnicmp(rootPath, imagePath, rootLength) == 0 &&
+        (rootPath[rootLength - 1] == L'\\' || imagePath[rootLength] == L'\\' || imagePath[rootLength] == L'\0')) {
+        const WCHAR* relative = imagePath + rootLength;
+        while (*relative == L'\\' || *relative == L'/') relative++;
+        swprintf(relativePath, relativePathCount, L"%s", *relative ? relative : L".");
+    }
+    else {
+        swprintf(relativePath, relativePathCount, L"%s", imagePath);
+    }
+    return relativePath;
 }
 
 // Decode unsupported formats through stb_image as a fallback.
@@ -114,6 +140,14 @@ static HPDF_Image LoadImageViaStb(HPDF_Doc pdf, const char* u8Path) {
 void IC_GeneratePDFs(const ImageCollector* collector) {
     if (!collector) return;
 
+    ULONGLONG startTime = GetTickCount64();
+    ULONGLONG totalOriginalCompressedBytes = 0;
+    ULONGLONG totalCompressedBytes = 0;
+    int imageDirectoryCount = 0;
+    int includedImageCount = 0;
+    int compressedImageCount = 0;
+    int generatedPdfCount = 0;
+
     BOOL compressionReady = IC_ImageCompressionInitialize();
     if (!compressionReady) {
         LOG_WARN(MODULE_PDF, L"Image compression initialization failed; using original images");
@@ -122,6 +156,12 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
     for (int d = 0; d < collector->dirCount; d++) {
         DirectoryInfo* dir = &collector->directories[d];
         if (dir->imageCount == 0) continue;
+        imageDirectoryCount++;
+
+        int directoryImageCount = 0;
+        int directoryCompressedImageCount = 0;
+        ULONGLONG directoryOriginalCompressedBytes = 0;
+        ULONGLONG directoryCompressedBytes = 0;
 
         // Build the PDF path in the image directory.
         const WCHAR* lastSlash = wcsrchr(dir->path, L'\\');
@@ -130,16 +170,21 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
         swprintf(pdfPath, IC_MAX_PATH, L"%s\\%s.pdf", dir->path, dirName);
 
         HPDF_Doc pdf = HPDF_New(pdf_error_handler, NULL);
-        if (!pdf) continue;
+        if (!pdf) {
+            LOG_ERROR(MODULE_PDF, L"Could not create PDF for folder: %ls", dirName);
+            continue;
+        }
 
         HPDF_SetCompressionMode(pdf, HPDF_COMP_ALL); // Compress PDF streams.
 
-        LOG_INFO(MODULE_PDF, L"Creating PDF for folder [%ls]...", dirName);
+        wprintf(L"\n\x6B63\x5728\x751F\x6210 PDF\xFF1A%ls\n", dirName);
 
         // Add images in the collector order.
         for (int i = 0; i < dir->imageCount; i++) {
             WCHAR fullPath[IC_MAX_PATH];
+            WCHAR relativePath[IC_MAX_PATH];
             swprintf(fullPath, IC_MAX_PATH, L"%s\\%s", dir->path, dir->images[i].fileName);
+            GetRelativeImagePath(collector->rootPath, fullPath, relativePath, IC_MAX_PATH);
 
             char* u8Path = WCharToLocalCodePage(fullPath);
             
@@ -148,14 +193,18 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
                 continue;
             }
 
-            LOG_INFO(MODULE_PDF, L"Processing file: %ls", fullPath);
+            wprintf(L"  \x6B63\x5728\x5904\x7406\xFF1A%ls\n", relativePath);
 
             const WCHAR* ext = GetExtensionW(dir->images[i].fileName);
             HPDF_Image image = NULL;
+            ULONGLONG originalCompressedSize = 0;
+            ULONGLONG compressedSize = 0;
 
             // Try in-memory compression first; fall back to the original image.
             if (compressionReady) {
-                image = TryLoadCompressedImage(pdf, fullPath, dir->images[i].fileName);
+                image = TryLoadCompressedImage(
+                    pdf, fullPath, dir->images[i].fileName,
+                    &originalCompressedSize, &compressedSize);
             }
 
             if (!image) {
@@ -177,6 +226,12 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
                 HPDF_Page_SetWidth(page, w);
                 HPDF_Page_SetHeight(page, h);
                 HPDF_Page_DrawImage(page, image, 0, 0, w, h);
+                directoryImageCount++;
+                if (originalCompressedSize > 0) {
+                    directoryCompressedImageCount++;
+                    directoryOriginalCompressedBytes += originalCompressedSize;
+                    directoryCompressedBytes += compressedSize;
+                }
             }
             else {
                 LOG_WARN(MODULE_PDF, L"Could not load image: %ls", dir->images[i].fileName);
@@ -188,9 +243,20 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
         char* u8SavePath = WCharToLocalCodePage(pdfPath);
         if (u8SavePath) {
             if (HPDF_SaveToFile(pdf, u8SavePath) == HPDF_OK) {
-                LOG_INFO(MODULE_PDF, L"PDF saved: %ls", pdfPath);
+                wprintf(L"  PDF \x5DF2\x751F\x6210\xFF1A%ls\n", pdfPath);
+                generatedPdfCount++;
+                includedImageCount += directoryImageCount;
+                compressedImageCount += directoryCompressedImageCount;
+                totalOriginalCompressedBytes += directoryOriginalCompressedBytes;
+                totalCompressedBytes += directoryCompressedBytes;
+            }
+            else {
+                LOG_ERROR(MODULE_PDF, L"Could not save PDF: %ls", pdfPath);
             }
             free(u8SavePath);
+        }
+        else {
+            LOG_ERROR(MODULE_PDF, L"Could not convert PDF path: %ls", pdfPath);
         }
         HPDF_Free(pdf);
     }
@@ -198,4 +264,26 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
     if (compressionReady) {
         IC_ImageCompressionShutdown();
     }
+
+    ULONGLONG elapsedMilliseconds = GetTickCount64() - startTime;
+    wprintf(L"\n========== \x672C\x6B21\x5904\x7406\x5B8C\x6210 ==========\n");
+    wprintf(L"\x76EE\x5F55\xFF1A%d \x4E2A\xFF08\x5176\x4E2D\x542B\x56FE\x7247 %d \x4E2A\xFF09\n",
+        collector->dirCount, imageDirectoryCount);
+    wprintf(L"\x56FE\x7247\xFF1A%d/%d \x5F20\x6210\x529F\x52A0\x5165 PDF\n",
+        includedImageCount, collector->totalImages);
+    wprintf(L"PDF\xFF1A%d \x4E2A\n", generatedPdfCount);
+
+    if (totalOriginalCompressedBytes > 0) {
+        double reductionPercent =
+            (double)(totalOriginalCompressedBytes - totalCompressedBytes) * 100.0 /
+            (double)totalOriginalCompressedBytes;
+        wprintf(L"\x538B\x7F29\x56FE\x7247\xFF1A%d \x5F20\xFF1B\x603B\x4F53\x8282\x7701 %.1f%%\xFF08%.2f MB -> %.2f MB\xFF09\n",
+            compressedImageCount, reductionPercent,
+            (double)totalOriginalCompressedBytes / (1024.0 * 1024.0),
+            (double)totalCompressedBytes / (1024.0 * 1024.0));
+    }
+    else {
+        wprintf(L"\x538B\x7F29\x56FE\x7247\xFF1A" L"0 \x5F20\xFF1B\x6CA1\x6709\x53EF\x7EDF\x8BA1\x7684\x538B\x7F29\x8282\x7701\n");
+    }
+    wprintf(L"PDF \x751F\x6210\x8017\x65F6\xFF1A%.2f \x79D2\n", (double)elapsedMilliseconds / 1000.0);
 }

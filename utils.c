@@ -45,7 +45,7 @@ BOOL GetPathInput(WCHAR* path, int maxSize, const WCHAR* prompt) {
 
     // œ‘ æÃ· æ
     if (prompt) {
-        LOG_DEBUG(MODULE_UTILS, L"prompt:%s", prompt);
+        wprintf(L"\x8BF7\x5C06\x5305\x542B\x56FE\x7247\x7684\x76EE\x5F55\x62D6\x62FD\x5230\x8FD9\x91CC\xFF0C\x7136\x540E\x6309\x56DE\x8F66\xFF08\x4E5F\x53EF\x7C98\x8D34\x76EE\x5F55\x8DEF\x5F84\xFF09: ");
         fflush(stdout);
     }
 

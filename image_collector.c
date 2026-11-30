@@ -388,7 +388,7 @@ void IC_ExportToFile(const ImageCollector* collector, const WCHAR* filename) {
 static BOOL InitLogger(void) {
     LoggerConfig config = { 0 };
 
-    config.level = LOG_LEVEL_INFO;
+    config.level = LOG_LEVEL_WARN;
     config.target = LOG_TARGET_CONSOLE;
     // wcscpy(config.logFile, L"app.log");
 
@@ -402,6 +402,7 @@ static BOOL InitLogger(void) {
 
 
 void IC_Test(void) {
+    wprintf(L"\n========== MiniFoldPDF ==========\n");
 
     // 初始化日志系统
     if (!InitLogger()) {
@@ -449,6 +450,8 @@ void IC_Test(void) {
     Logger_Separator();
 
     // 收集图片
+    wprintf(L"\n\x6B63\x5728\x626B\x63CF\x76EE\x5F55\xFF0C\x8BF7\x7A0D\x5019...\n");
+    ULONGLONG runStartTime = GetTickCount64();
     int result = IC_CollectImages(collector, path);
 
     if (result < 0) {
@@ -462,13 +465,18 @@ void IC_Test(void) {
         Logger_Separator();
 
         // 打印摘要
-        IC_PrintSummary(collector);
-        IC_PrintAllImages(collector);
+        wprintf(L"\n========== \x56FE\x7247\x626B\x63CF\x6458\x8981 ==========\n");
+        wprintf(L"\x6839\x76EE\x5F55\xFF1A%ls\n", collector->rootPath);
+        wprintf(L"\x76EE\x5F55\xFF1A%d \x4E2A\xFF0C\x56FE\x7247\xFF1A%d \x5F20\n",
+            collector->dirCount, collector->totalImages);
 
     }
 
 
-    IC_GeneratePDFs(collector); // 开始生成 PDF
+    IC_GeneratePDFs(collector);
+    wprintf(L"\x672C\x6B21\x603B\x8017\x65F6\xFF1A%.2f \x79D2\n",
+        (double)(GetTickCount64() - runStartTime) / 1000.0);
+    // 开始生成 PDF
     // 清理
     IC_Destroy(collector);
     LOG_INFO(MODULE_IC, L"图片收集器已释放");

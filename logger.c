@@ -225,6 +225,8 @@ void Logger_Error(const WCHAR* module, const WCHAR* message) {
 }
 
 void Logger_Separator(void) {
+    if (g_config.level > LOG_LEVEL_INFO) return;
+
     EnterCriticalSection(&g_cs);
 
     const WCHAR* separator = L"------------------------------------------------";
@@ -241,6 +243,8 @@ void Logger_Separator(void) {
 }
 
 void Logger_Section(const WCHAR* title) {
+    if (g_config.level > LOG_LEVEL_INFO) return;
+
     EnterCriticalSection(&g_cs);
 
     Logger_Separator();
