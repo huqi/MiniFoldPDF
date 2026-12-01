@@ -59,6 +59,44 @@ static BOOL IsCompressionWorthwhile(ULONGLONG originalSize, ULONG compressedSize
     return originalSize - compressedSize >= requiredSavings;
 }
 
+static HPDF_Image TryLoadResizedImage(
+    HPDF_Doc pdf,
+    const WCHAR* path,
+    const WCHAR* fileName,
+    ULONGLONG* originalSizeOut,
+    ULONGLONG* resizedSizeOut) {
+    BYTE* imageData = NULL;
+    ULONG imageSize = 0;
+    BOOL isPng = FALSE;
+    UINT resizedWidth = 0;
+    UINT resizedHeight = 0;
+    IC_CompressionResult result = IC_EncodeOversizedImageForPdf(
+        path, 595, 655, &imageData, &imageSize, &isPng, &resizedWidth, &resizedHeight);
+
+    if (result == IC_COMPRESSION_FAILED) {
+        LOG_WARN(MODULE_PDF, L"Image resize failed; keeping original: %ls", fileName);
+        return NULL;
+    }
+    if (result == IC_COMPRESSION_SKIPPED) return NULL;
+
+    HPDF_Image image = isPng
+        ? HPDF_LoadPngImageFromMem(pdf, imageData, imageSize)
+        : HPDF_LoadJpegImageFromMem(pdf, imageData, imageSize);
+    if (image) {
+        ULONGLONG originalSize = 0;
+        if (GetImageFileSize(path, &originalSize) && originalSize > imageSize) {
+            *originalSizeOut = originalSize;
+            *resizedSizeOut = imageSize;
+        }
+        LOG_DEBUG(MODULE_PDF, L"Resized image to %u x %u: %ls", resizedWidth, resizedHeight, fileName);
+    }
+    else {
+        LOG_WARN(MODULE_PDF, L"Could not add resized image to PDF; keeping original: %ls", fileName);
+    }
+    free(imageData);
+    return image;
+}
+
 static HPDF_Image TryLoadCompressedImage(
     HPDF_Doc pdf,
     const WCHAR* path,
@@ -200,11 +238,16 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
             ULONGLONG originalCompressedSize = 0;
             ULONGLONG compressedSize = 0;
 
-            // Try in-memory compression first; fall back to the original image.
+            // Resize oversized images before trying regular JPEG compression.
             if (compressionReady) {
-                image = TryLoadCompressedImage(
+                image = TryLoadResizedImage(
                     pdf, fullPath, dir->images[i].fileName,
                     &originalCompressedSize, &compressedSize);
+                if (!image) {
+                    image = TryLoadCompressedImage(
+                        pdf, fullPath, dir->images[i].fileName,
+                        &originalCompressedSize, &compressedSize);
+                }
             }
 
             if (!image) {

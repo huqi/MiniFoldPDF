@@ -19,6 +19,15 @@ IC_CompressionResult IC_EncodeOpaqueImageAsJpeg(
 	const WCHAR* imagePath,
 	BYTE** jpegData,
 	ULONG* jpegSize);
+IC_CompressionResult IC_EncodeOversizedImageForPdf(
+	const WCHAR* imagePath,
+	UINT maximumSourceWidth,
+	UINT targetWidth,
+	BYTE** imageData,
+	ULONG* imageSize,
+	BOOL* isPng,
+	UINT* resizedWidth,
+	UINT* resizedHeight);
 
 #ifdef __cplusplus
 }
