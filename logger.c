@@ -267,20 +267,56 @@ void Logger_Section(const WCHAR* title) {
     LeaveCriticalSection(&g_cs);
 }
 
-void Logger_Progress(const WCHAR* operation, int current, int total) {
-    if (total <= 0) return;
+void Logger_Banner(const WCHAR* title) {
+    if (!title || !(g_config.target & LOG_TARGET_CONSOLE)) return;
 
     EnterCriticalSection(&g_cs);
+    HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    BOOL canColor = g_config.useColor && GetConsoleScreenBufferInfo(console, &info);
+    if (canColor) {
+        SetConsoleTextAttribute(console, FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY);
+    }
+    wprintf(L"\n  +--------------------------------------------------+\n");
+    wprintf(L"  |  %-46.46s  |\n", title);
+    wprintf(L"  +--------------------------------------------------+\n\n");
+    if (canColor) SetConsoleTextAttribute(console, info.wAttributes);
+    fflush(stdout);
+    LeaveCriticalSection(&g_cs);
+}
 
-    int percent = (current * 100) / total;
+void Logger_Progress(const WCHAR* operation, int current, int total) {
+    if (!operation || total <= 0) return;
+    if (current < 0) current = 0;
+    if (current > total) current = total;
+
+    int percent = (int)(((long long)current * 100) / total);
+    EnterCriticalSection(&g_cs);
+
+    if (g_config.target & LOG_TARGET_CONSOLE) {
+        HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        BOOL canColor = g_config.useColor && GetConsoleScreenBufferInfo(console, &info);
+        const int barWidth = 28;
+        int filled = (percent * barWidth) / 100;
+
+        wprintf(L"\r  %-14.14s [", operation);
+        if (canColor) SetConsoleTextAttribute(console, FOREGROUND_GREEN | FOREGROUND_INTENSITY);
+        for (int i = 0; i < filled; ++i) wprintf(L"#");
+        if (canColor) SetConsoleTextAttribute(console, FOREGROUND_INTENSITY);
+        for (int i = filled; i < barWidth; ++i) wprintf(L"-");
+        if (canColor) SetConsoleTextAttribute(console, info.wAttributes);
+        wprintf(L"] %3d%%  %d/%d", percent, current, total);
+        if (current == total) wprintf(L"\n");
+        fflush(stdout);
+    }
+
+    LeaveCriticalSection(&g_cs);
 
     if (percent % 10 == 0 || current == total) {
         WCHAR message[256];
         swprintf(message, 256, L"%s: %d/%d (%d%%)", operation, current, total, percent);
-
         Logger_Log(LOG_LEVEL_INFO, L"PROGRESS", L"%s", message);
     }
-
-    LeaveCriticalSection(&g_cs);
 }
 

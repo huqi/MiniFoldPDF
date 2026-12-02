@@ -402,14 +402,13 @@ static BOOL InitLogger(void) {
 
 
 void IC_Test(void) {
-    wprintf(L"\n========== MiniFoldPDF ==========\n");
-
     // 初始化日志系统
     if (!InitLogger()) {
         wprintf(L"无法初始化日志系统！\n");
         return 1;
     }
 
+    Logger_Banner(L"MiniFoldPDF | Image to PDF");
     Logger_Section(L"图片收集器启动");
     LOG_INFO(MODULE_IC, L"程序开始运行");
 

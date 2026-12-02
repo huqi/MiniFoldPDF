@@ -230,24 +230,6 @@ static HPDF_Image TryLoadCompressedImage(
     return image;
 }
 
-static const WCHAR* GetRelativeImagePath(
-    const WCHAR* rootPath,
-    const WCHAR* imagePath,
-    WCHAR* relativePath,
-    int relativePathCount) {
-    size_t rootLength = wcslen(rootPath);
-    if (rootLength > 0 && _wcsnicmp(rootPath, imagePath, rootLength) == 0 &&
-        (rootPath[rootLength - 1] == L'\\' || imagePath[rootLength] == L'\\' || imagePath[rootLength] == L'\0')) {
-        const WCHAR* relative = imagePath + rootLength;
-        while (*relative == L'\\' || *relative == L'/') relative++;
-        swprintf(relativePath, relativePathCount, L"%s", *relative ? relative : L".");
-    }
-    else {
-        swprintf(relativePath, relativePathCount, L"%s", imagePath);
-    }
-    return relativePath;
-}
-
 // Decode unsupported formats through stb_image as a fallback.
 static HPDF_Image LoadImageViaStb(HPDF_Doc pdf, const char* u8Path) {
     int width, height, channels;
@@ -267,6 +249,7 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
     ImageSettings imageSettings = LoadImageSettings();
     ULONGLONG totalOriginalCompressedBytes = 0;
     ULONGLONG totalCompressedBytes = 0;
+    int processedImageCount = 0;
     int imageDirectoryCount = 0;
     int includedImageCount = 0;
     int compressedImageCount = 0;
@@ -296,6 +279,11 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
         HPDF_Doc pdf = HPDF_New(pdf_error_handler, NULL);
         if (!pdf) {
             LOG_ERROR(MODULE_PDF, L"Could not create PDF for folder: %ls", dirName);
+            for (int i = 0; i < dir->imageCount; ++i) {
+                processedImageCount++;
+                Logger_Progress(L"PDF progress", processedImageCount, collector->totalImages);
+            }
+            wprintf(L"\n");
             continue;
         }
 
@@ -306,18 +294,16 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
         // Add images in the collector order.
         for (int i = 0; i < dir->imageCount; i++) {
             WCHAR fullPath[IC_MAX_PATH];
-            WCHAR relativePath[IC_MAX_PATH];
             swprintf(fullPath, IC_MAX_PATH, L"%s\\%s", dir->path, dir->images[i].fileName);
-            GetRelativeImagePath(collector->rootPath, fullPath, relativePath, IC_MAX_PATH);
 
             char* u8Path = WCharToLocalCodePage(fullPath);
             
             if (!u8Path) {
                 LOG_WARN(MODULE_PDF, L"Could not convert path: %ls", fullPath);
+                processedImageCount++;
+                Logger_Progress(L"PDF progress", processedImageCount, collector->totalImages);
                 continue;
             }
-
-            wprintf(L"  \x6B63\x5728\x5904\x7406\xFF1A%ls\n", relativePath);
 
             const WCHAR* ext = GetExtensionW(dir->images[i].fileName);
             HPDF_Image image = NULL;
@@ -368,7 +354,10 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
                 LOG_WARN(MODULE_PDF, L"Could not load image: %ls", dir->images[i].fileName);
             }
             free(u8Path);
+            processedImageCount++;
+            Logger_Progress(L"PDF progress", processedImageCount, collector->totalImages);
         }
+        if (dir->imageCount > 0) wprintf(L"\n");
 
         // Save the generated PDF.
         char* u8SavePath = WCharToLocalCodePage(pdfPath);
@@ -397,7 +386,7 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
     }
 
     ULONGLONG elapsedMilliseconds = GetTickCount64() - startTime;
-    wprintf(L"\n========== \x672C\x6B21\x5904\x7406\x5B8C\x6210 ==========\n");
+    Logger_Banner(L"PDF generation complete");
     wprintf(L"\x76EE\x5F55\xFF1A%d \x4E2A\xFF08\x5176\x4E2D\x542B\x56FE\x7247 %d \x4E2A\xFF09\n",
         collector->dirCount, imageDirectoryCount);
     wprintf(L"\x56FE\x7247\xFF1A%d/%d \x5F20\x6210\x529F\x52A0\x5165 PDF\n",

@@ -66,6 +66,7 @@ void Logger_Warn(const WCHAR* module, const WCHAR* message);
 void Logger_Error(const WCHAR* module, const WCHAR* message);
 void Logger_Separator(void);
 void Logger_Section(const WCHAR* title);
+void Logger_Banner(const WCHAR* title);
 void Logger_Progress(const WCHAR* operation, int current, int total);
 
 #ifdef __cplusplus
