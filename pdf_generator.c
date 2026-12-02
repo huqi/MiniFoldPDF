@@ -62,6 +62,7 @@ static BOOL IsCompressionWorthwhile(ULONGLONG originalSize, ULONG compressedSize
 typedef struct {
     float jpegQuality;
     BOOL resizeToA4;
+    BOOL showImageNames;
 } ImageSettings;
 
 static BOOL ParseJpegQuality(const WCHAR* value, int* quality) {
@@ -106,17 +107,19 @@ static BOOL GetSettingsPath(WCHAR* path, DWORD pathCount) {
 }
 
 static BOOL WriteDefaultSettings(const WCHAR* path) {
-    static const WCHAR defaultSection[] = L"JpegQuality=88\0ResizeToA4=false\0";
+    static const WCHAR defaultSection[] = L"JpegQuality=88\0ResizeToA4=false\0ShowImageNames=false\0";
     return WritePrivateProfileSectionW(L"ImageCompression", defaultSection, path);
 }
 
 static ImageSettings LoadImageSettings(void) {
-    ImageSettings settings = { 0.88f, FALSE };
+    ImageSettings settings = { 0.88f, FALSE, FALSE };
     WCHAR path[MAX_PATH];
     WCHAR qualityText[16];
     WCHAR resizeText[16];
+    WCHAR showImageNamesText[16];
     int quality;
     BOOL resizeToA4;
+    BOOL showImageNames;
 
     if (!GetSettingsPath(path, MAX_PATH)) {
         LOG_WARN(MODULE_PDF, L"Could not determine the executable path; using default image settings");
@@ -127,9 +130,22 @@ static ImageSettings LoadImageSettings(void) {
         (DWORD)_countof(qualityText), path);
     GetPrivateProfileStringW(L"ImageCompression", L"ResizeToA4", L"", resizeText,
         (DWORD)_countof(resizeText), path);
+    GetPrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"", showImageNamesText,
+        (DWORD)_countof(showImageNamesText), path);
     if (ParseJpegQuality(qualityText, &quality) && ParseResizeSetting(resizeText, &resizeToA4)) {
         settings.jpegQuality = (float)quality / 100.0f;
         settings.resizeToA4 = resizeToA4;
+        if (*showImageNamesText && ParseResizeSetting(showImageNamesText, &showImageNames)) {
+            settings.showImageNames = showImageNames;
+        }
+        else if (!*showImageNamesText) {
+            if (!WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
+                LOG_WARN(MODULE_PDF, L"Could not add ShowImageNames to MiniFoldPDF.ini; filename display remains off");
+            }
+        }
+        else if (!WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
+            LOG_WARN(MODULE_PDF, L"Invalid ShowImageNames setting; filename display remains off");
+        }
         return settings;
     }
 
@@ -280,6 +296,9 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
         if (!pdf) {
             LOG_ERROR(MODULE_PDF, L"Could not create PDF for folder: %ls", dirName);
             for (int i = 0; i < dir->imageCount; ++i) {
+                if (imageSettings.showImageNames) {
+                    Logger_CurrentItem(dir->images[i].fileName);
+                }
                 processedImageCount++;
                 Logger_Progress(L"PDF progress", processedImageCount, collector->totalImages);
             }
@@ -295,6 +314,9 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
         for (int i = 0; i < dir->imageCount; i++) {
             WCHAR fullPath[IC_MAX_PATH];
             swprintf(fullPath, IC_MAX_PATH, L"%s\\%s", dir->path, dir->images[i].fileName);
+            if (imageSettings.showImageNames) {
+                Logger_CurrentItem(dir->images[i].fileName);
+            }
 
             char* u8Path = WCharToLocalCodePage(fullPath);
             

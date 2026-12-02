@@ -285,6 +285,22 @@ void Logger_Banner(const WCHAR* title) {
     LeaveCriticalSection(&g_cs);
 }
 
+void Logger_CurrentItem(const WCHAR* itemName) {
+    if (!itemName || !(g_config.target & LOG_TARGET_CONSOLE)) return;
+
+    EnterCriticalSection(&g_cs);
+    HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    BOOL canColor = g_config.useColor && GetConsoleScreenBufferInfo(console, &info);
+    wprintf(L"\n  > Processing: ");
+    if (canColor) SetConsoleTextAttribute(console, FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY);
+    wprintf(L"%s", itemName);
+    if (canColor) SetConsoleTextAttribute(console, info.wAttributes);
+    wprintf(L"\n");
+    fflush(stdout);
+    LeaveCriticalSection(&g_cs);
+}
+
 void Logger_Progress(const WCHAR* operation, int current, int total) {
     if (!operation || total <= 0) return;
     if (current < 0) current = 0;
