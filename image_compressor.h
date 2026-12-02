@@ -17,12 +17,14 @@ BOOL IC_ImageCompressionInitialize(void);
 void IC_ImageCompressionShutdown(void);
 IC_CompressionResult IC_EncodeOpaqueImageAsJpeg(
 	const WCHAR* imagePath,
+	float jpegQuality,
 	BYTE** jpegData,
 	ULONG* jpegSize);
 IC_CompressionResult IC_EncodeOversizedImageForPdf(
 	const WCHAR* imagePath,
 	UINT maximumSourceWidth,
 	UINT targetWidth,
+	float jpegQuality,
 	BYTE** imageData,
 	ULONG* imageSize,
 	BOOL* isPng,

@@ -59,10 +59,94 @@ static BOOL IsCompressionWorthwhile(ULONGLONG originalSize, ULONG compressedSize
     return originalSize - compressedSize >= requiredSavings;
 }
 
+typedef struct {
+    float jpegQuality;
+    BOOL resizeToA4;
+} ImageSettings;
+
+static BOOL ParseJpegQuality(const WCHAR* value, int* quality) {
+    int parsed = 0;
+    const WCHAR* cursor = value;
+    if (!value || !*value || !quality) return FALSE;
+    while (*cursor) {
+        if (*cursor < L'0' || *cursor > L'9') return FALSE;
+        parsed = parsed * 10 + (*cursor - L'0');
+        if (parsed > 100) return FALSE;
+        cursor++;
+    }
+    if (parsed < 1) return FALSE;
+    *quality = parsed;
+    return TRUE;
+}
+
+static BOOL ParseResizeSetting(const WCHAR* value, BOOL* resizeToA4) {
+    if (!value || !resizeToA4) return FALSE;
+    if (_wcsicmp(value, L"true") == 0 || wcscmp(value, L"1") == 0) {
+        *resizeToA4 = TRUE;
+        return TRUE;
+    }
+    if (_wcsicmp(value, L"false") == 0 || wcscmp(value, L"0") == 0) {
+        *resizeToA4 = FALSE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL GetSettingsPath(WCHAR* path, DWORD pathCount) {
+    DWORD length;
+    WCHAR* lastSeparator;
+    if (!path || pathCount == 0) return FALSE;
+    length = GetModuleFileNameW(NULL, path, pathCount);
+    if (length == 0 || length >= pathCount) return FALSE;
+    lastSeparator = wcsrchr(path, L'\\');
+    if (!lastSeparator) lastSeparator = wcsrchr(path, L'/');
+    if (!lastSeparator) return FALSE;
+    lastSeparator[1] = L'\0';
+    return wcscat_s(path, pathCount, L"MiniFoldPDF.ini") == 0;
+}
+
+static BOOL WriteDefaultSettings(const WCHAR* path) {
+    static const WCHAR defaultSection[] = L"JpegQuality=88\0ResizeToA4=false\0";
+    return WritePrivateProfileSectionW(L"ImageCompression", defaultSection, path);
+}
+
+static ImageSettings LoadImageSettings(void) {
+    ImageSettings settings = { 0.88f, FALSE };
+    WCHAR path[MAX_PATH];
+    WCHAR qualityText[16];
+    WCHAR resizeText[16];
+    int quality;
+    BOOL resizeToA4;
+
+    if (!GetSettingsPath(path, MAX_PATH)) {
+        LOG_WARN(MODULE_PDF, L"Could not determine the executable path; using default image settings");
+        return settings;
+    }
+
+    GetPrivateProfileStringW(L"ImageCompression", L"JpegQuality", L"", qualityText,
+        (DWORD)_countof(qualityText), path);
+    GetPrivateProfileStringW(L"ImageCompression", L"ResizeToA4", L"", resizeText,
+        (DWORD)_countof(resizeText), path);
+    if (ParseJpegQuality(qualityText, &quality) && ParseResizeSetting(resizeText, &resizeToA4)) {
+        settings.jpegQuality = (float)quality / 100.0f;
+        settings.resizeToA4 = resizeToA4;
+        return settings;
+    }
+
+    if (!WriteDefaultSettings(path)) {
+        LOG_WARN(MODULE_PDF, L"Could not read or create MiniFoldPDF.ini; using default image settings");
+    }
+    else {
+        LOG_INFO(MODULE_PDF, L"Created default MiniFoldPDF.ini");
+    }
+    return settings;
+}
+
 static HPDF_Image TryLoadResizedImage(
     HPDF_Doc pdf,
     const WCHAR* path,
     const WCHAR* fileName,
+    float jpegQuality,
     ULONGLONG* originalSizeOut,
     ULONGLONG* resizedSizeOut) {
     BYTE* imageData = NULL;
@@ -71,7 +155,7 @@ static HPDF_Image TryLoadResizedImage(
     UINT resizedWidth = 0;
     UINT resizedHeight = 0;
     IC_CompressionResult result = IC_EncodeOversizedImageForPdf(
-        path, 595, 655, &imageData, &imageSize, &isPng, &resizedWidth, &resizedHeight);
+        path, 595, 655, jpegQuality, &imageData, &imageSize, &isPng, &resizedWidth, &resizedHeight);
 
     if (result == IC_COMPRESSION_FAILED) {
         LOG_WARN(MODULE_PDF, L"Image resize failed; keeping original: %ls", fileName);
@@ -101,6 +185,7 @@ static HPDF_Image TryLoadCompressedImage(
     HPDF_Doc pdf,
     const WCHAR* path,
     const WCHAR* fileName,
+    float jpegQuality,
     ULONGLONG* originalSizeOut,
     ULONGLONG* compressedSizeOut) {
     if (originalSizeOut) *originalSizeOut = 0;
@@ -108,7 +193,7 @@ static HPDF_Image TryLoadCompressedImage(
 
     BYTE* jpegData = NULL;
     ULONG jpegSize = 0;
-    IC_CompressionResult result = IC_EncodeOpaqueImageAsJpeg(path, &jpegData, &jpegSize);
+    IC_CompressionResult result = IC_EncodeOpaqueImageAsJpeg(path, jpegQuality, &jpegData, &jpegSize);
 
     if (result == IC_COMPRESSION_FAILED) {
         LOG_WARN(MODULE_PDF, L"Image compression failed; keeping original: %ls", fileName);
@@ -179,6 +264,7 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
     if (!collector) return;
 
     ULONGLONG startTime = GetTickCount64();
+    ImageSettings imageSettings = LoadImageSettings();
     ULONGLONG totalOriginalCompressedBytes = 0;
     ULONGLONG totalCompressedBytes = 0;
     int imageDirectoryCount = 0;
@@ -238,14 +324,16 @@ void IC_GeneratePDFs(const ImageCollector* collector) {
             ULONGLONG originalCompressedSize = 0;
             ULONGLONG compressedSize = 0;
 
-            // Resize oversized images before trying regular JPEG compression.
+            // Resize oversized images only when enabled, then try regular JPEG compression.
             if (compressionReady) {
-                image = TryLoadResizedImage(
-                    pdf, fullPath, dir->images[i].fileName,
-                    &originalCompressedSize, &compressedSize);
+                if (imageSettings.resizeToA4) {
+                    image = TryLoadResizedImage(
+                        pdf, fullPath, dir->images[i].fileName, imageSettings.jpegQuality,
+                        &originalCompressedSize, &compressedSize);
+                }
                 if (!image) {
                     image = TryLoadCompressedImage(
-                        pdf, fullPath, dir->images[i].fileName,
+                        pdf, fullPath, dir->images[i].fileName, imageSettings.jpegQuality,
                         &originalCompressedSize, &compressedSize);
                 }
             }

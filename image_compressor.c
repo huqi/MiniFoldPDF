@@ -72,6 +72,7 @@ void IC_ImageCompressionShutdown(void) {
 
 IC_CompressionResult IC_EncodeOpaqueImageAsJpeg(
 	const WCHAR* imagePath,
+	float jpegQuality,
 	BYTE** jpegData,
 	ULONG* jpegSize) {
 	IWICBitmapDecoder* decoder = NULL;
@@ -94,7 +95,8 @@ IC_CompressionResult IC_EncodeOpaqueImageAsJpeg(
 	HRESULT result;
 	IC_CompressionResult status = IC_COMPRESSION_FAILED;
 
-	if (!imagePath || !jpegData || !jpegSize || !g_factory) {
+	if (!imagePath || !jpegData || !jpegSize || !g_factory ||
+		jpegQuality <= 0.0f || jpegQuality > 1.0f) {
 		return IC_COMPRESSION_FAILED;
 	}
 
@@ -202,7 +204,7 @@ IC_CompressionResult IC_EncodeOpaqueImageAsJpeg(
 		option.pstrName = L"ImageQuality";
 		VariantInit(&quality);
 		quality.vt = VT_R4;
-		quality.fltVal = 0.88f;
+		quality.fltVal = jpegQuality;
 		result = IPropertyBag2_Write(propertyBag, 1, &option, &quality);
 		VariantClear(&quality);
 	}
@@ -317,6 +319,7 @@ IC_CompressionResult IC_EncodeOversizedImageForPdf(
 	const WCHAR* imagePath,
 	UINT maximumSourceWidth,
 	UINT targetWidth,
+	float jpegQuality,
 	BYTE** imageData,
 	ULONG* imageSize,
 	BOOL* isPng,
@@ -346,7 +349,8 @@ IC_CompressionResult IC_EncodeOversizedImageForPdf(
 	IC_CompressionResult status = IC_COMPRESSION_FAILED;
 
 	if (!imagePath || !imageData || !imageSize || !isPng || !resizedWidth ||
-		!resizedHeight || !g_factory || targetWidth == 0) {
+		!resizedHeight || !g_factory || targetWidth == 0 ||
+		jpegQuality <= 0.0f || jpegQuality > 1.0f) {
 		return IC_COMPRESSION_FAILED;
 	}
 
@@ -426,7 +430,7 @@ IC_CompressionResult IC_EncodeOversizedImageForPdf(
 		option.pstrName = L"ImageQuality";
 		VariantInit(&quality);
 		quality.vt = VT_R4;
-		quality.fltVal = 0.88f;
+		quality.fltVal = jpegQuality;
 		result = IPropertyBag2_Write(propertyBag, 1, &option, &quality);
 		VariantClear(&quality);
 		if (FAILED(result)) goto cleanup;
