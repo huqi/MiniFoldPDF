@@ -42,6 +42,7 @@ static void TrimString(WCHAR* str) {
 // 专门的路径输入函数
 BOOL GetPathInput(WCHAR* path, int maxSize, const WCHAR* prompt) {
     if (!path || maxSize <= 0) return FALSE;
+    if (path[0] != L'\0') return TRUE;
 
     // 显示提示
     if (prompt) {

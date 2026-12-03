@@ -158,6 +158,31 @@ static ImageSettings LoadImageSettings(void) {
     return settings;
 }
 
+static ImageSettings GetEffectiveImageSettings(const IC_SettingsOverrides* settingsOverrides) {
+    ImageSettings settings = LoadImageSettings();
+    if (settingsOverrides) {
+        if (settingsOverrides->hasJpegQuality) {
+            settings.jpegQuality = (float)settingsOverrides->jpegQuality / 100.0f;
+        }
+        if (settingsOverrides->hasResizeToA4) {
+            settings.resizeToA4 = settingsOverrides->resizeToA4;
+        }
+        if (settingsOverrides->hasShowImageNames) {
+            settings.showImageNames = settingsOverrides->showImageNames;
+        }
+    }
+    return settings;
+}
+
+void IC_PrintImageSettings(const IC_SettingsOverrides* settingsOverrides) {
+    ImageSettings settings = GetEffectiveImageSettings(settingsOverrides);
+    wprintf(L"Current image settings:\n");
+    wprintf(L"  JPEG quality: %d%%\n", (int)(settings.jpegQuality * 100.0f + 0.5f));
+    wprintf(L"  Resize to A4: %ls\n", settings.resizeToA4 ? L"true" : L"false");
+    wprintf(L"  Show image names: %ls\n", settings.showImageNames ? L"true" : L"false");
+    wprintf(L"\n");
+}
+
 static HPDF_Image TryLoadResizedImage(
     HPDF_Doc pdf,
     const WCHAR* path,
@@ -258,11 +283,11 @@ static HPDF_Image LoadImageViaStb(HPDF_Doc pdf, const char* u8Path) {
     return img;
 }
 
-void IC_GeneratePDFs(const ImageCollector* collector) {
+void IC_GeneratePDFs(const ImageCollector* collector, const IC_SettingsOverrides* settingsOverrides) {
     if (!collector) return;
 
     ULONGLONG startTime = GetTickCount64();
-    ImageSettings imageSettings = LoadImageSettings();
+    ImageSettings imageSettings = GetEffectiveImageSettings(settingsOverrides);
     ULONGLONG totalOriginalCompressedBytes = 0;
     ULONGLONG totalCompressedBytes = 0;
     int processedImageCount = 0;

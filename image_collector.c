@@ -401,7 +401,8 @@ static BOOL InitLogger(void) {
 }
 
 
-void IC_Test(void) {
+int IC_Test(const WCHAR* rootPath, BOOL interactive, const IC_SettingsOverrides* settingsOverrides) {
+    int exitCode = 0;
     // 初始化日志系统
     if (!InitLogger()) {
         wprintf(L"无法初始化日志系统！\n");
@@ -409,6 +410,7 @@ void IC_Test(void) {
     }
 
     Logger_Banner(L"MiniFoldPDF | Image to PDF");
+    IC_PrintImageSettings(settingsOverrides);
     Logger_Section(L"图片收集器启动");
     LOG_INFO(MODULE_IC, L"程序开始运行");
 
@@ -423,7 +425,21 @@ void IC_Test(void) {
     LOG_INFO(MODULE_IC, L"图片收集器创建成功");
 
     // 输入目录路径
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH] = L"";
+    if (rootPath && rootPath[0]) {
+        if (wcscpy_s(path, _countof(path), rootPath) != 0) {
+            LOG_ERROR(MODULE_IC, L"Invalid folder path");
+            IC_Destroy(collector);
+            Logger_Shutdown();
+            return 1;
+        }
+    }
+    else if (!interactive && !GetCurrentDirectoryW(_countof(path), path)) {
+        LOG_ERROR(MODULE_IC, L"Could not determine the current folder");
+        IC_Destroy(collector);
+        Logger_Shutdown();
+        return 1;
+    }
 
         
     if (!GetPathInput(path, MAX_PATH, L"请输入要扫描的目录路径: ")) {
@@ -454,6 +470,7 @@ void IC_Test(void) {
     int result = IC_CollectImages(collector, path);
 
     if (result < 0) {
+        exitCode = 1;
         LOG_ERROR(MODULE_IC, L"扫描失败！");
     }
     else if (result == 0) {
@@ -472,7 +489,7 @@ void IC_Test(void) {
     }
 
 
-    IC_GeneratePDFs(collector);
+    IC_GeneratePDFs(collector, settingsOverrides);
     wprintf(L"\x672C\x6B21\x603B\x8017\x65F6\xFF1A%.2f \x79D2\n",
         (double)(GetTickCount64() - runStartTime) / 1000.0);
     // 开始生成 PDF
@@ -488,6 +505,6 @@ void IC_Test(void) {
 
     // 等待用户按键
     wprintf(L"按任意键退出...");
-    _getwch();
-
+    if (interactive) _getwch();
+    return exitCode;
 }
