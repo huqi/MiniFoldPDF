@@ -22,7 +22,7 @@ static void GetCurrentTimeString(WCHAR* buffer, int bufferSize) {
     struct tm* tm_info = localtime(&now);
 
     if (tm_info) {
-        swprintf(buffer, bufferSize,
+        swprintf_s(buffer, bufferSize,
             L"%04d-%02d-%02d %02d:%02d:%02d",
             tm_info->tm_year + 1900,
             tm_info->tm_mon + 1,
@@ -32,7 +32,7 @@ static void GetCurrentTimeString(WCHAR* buffer, int bufferSize) {
             tm_info->tm_sec);
     }
     else {
-        wcscpy(buffer, L"0000-00-00 00:00:00");
+        wcscpy_s(buffer, bufferSize, L"0000-00-00 00:00:00");
     }
 }
 
@@ -71,27 +71,51 @@ static void ResetConsoleColor(void) {
     }
 }
 
-static void FormatLogMessage(WCHAR* buffer, int bufferSize,
+static BOOL FormatLogMessage(WCHAR* buffer, int bufferSize,
     LogLevel level, const WCHAR* module,
     const WCHAR* message) {
     int pos = 0;
+    int written;
+
+    if (!buffer || bufferSize <= 0 || !message) return FALSE;
+    buffer[0] = L'\0';
 
     if (g_config.showTimestamp) {
         WCHAR timeStr[32];
-        GetCurrentTimeString(timeStr, 32);
-        pos += swprintf(buffer + pos, bufferSize - pos, L"[%s] ", timeStr);
+        GetCurrentTimeString(timeStr, _countof(timeStr));
+        if (pos >= bufferSize) goto truncated;
+        written = _snwprintf_s(buffer + pos, bufferSize - pos, _TRUNCATE, L"[%s] ", timeStr);
+        if (written < 0) goto truncated;
+        pos += written;
     }
 
     if (g_config.showLevel) {
         const WCHAR* levelStr = GetLevelString(level);
-        pos += swprintf(buffer + pos, bufferSize - pos, L"%-6s ", levelStr);
+        if (pos >= bufferSize) goto truncated;
+        written = _snwprintf_s(buffer + pos, bufferSize - pos, _TRUNCATE, L"%-6s ", levelStr);
+        if (written < 0) goto truncated;
+        pos += written;
     }
 
     if (g_config.showModule && module) {
-        pos += swprintf(buffer + pos, bufferSize - pos, L"[%s] ", module);
+        if (pos >= bufferSize) goto truncated;
+        written = _snwprintf_s(buffer + pos, bufferSize - pos, _TRUNCATE, L"[%s] ", module);
+        if (written < 0) goto truncated;
+        pos += written;
     }
 
-    wcscpy(buffer + pos, message);
+    if (pos >= bufferSize) goto truncated;
+    written = _snwprintf_s(buffer + pos, bufferSize - pos, _TRUNCATE, L"%s", message);
+    if (written >= 0) return TRUE;
+
+truncated:
+    buffer[bufferSize - 1] = L'\0';
+    if (bufferSize >= 4) {
+        buffer[bufferSize - 4] = L'.';
+        buffer[bufferSize - 3] = L'.';
+        buffer[bufferSize - 2] = L'.';
+    }
+    return FALSE;
 }
 
 // APIÊµÏÖ
@@ -111,6 +135,7 @@ BOOL Logger_Init(const LoggerConfig* config) {
         g_logFile = _wfopen(g_config.logFile, L"a, ccs=UTF-8");
         if (!g_logFile) {
             g_config.target = LOG_TARGET_CONSOLE;
+            DeleteCriticalSection(&g_cs);
             return FALSE;
         }
 
@@ -155,7 +180,7 @@ void Logger_SetTarget(LogTarget target) {
 }
 
 BOOL Logger_SetLogFile(const WCHAR* filename) {
-    if (!filename) return FALSE;
+    if (!filename || wcslen(filename) >= _countof(g_config.logFile)) return FALSE;
 
     EnterCriticalSection(&g_cs);
 
@@ -164,7 +189,10 @@ BOOL Logger_SetLogFile(const WCHAR* filename) {
         g_logFile = NULL;
     }
 
-    wcscpy(g_config.logFile, filename);
+    if (wcscpy_s(g_config.logFile, _countof(g_config.logFile), filename) != 0) {
+        LeaveCriticalSection(&g_cs);
+        return FALSE;
+    }
 
     if (g_config.target & LOG_TARGET_FILE) {
         g_logFile = _wfopen(filename, L"a, ccs=UTF-8");
@@ -181,18 +209,30 @@ BOOL Logger_SetLogFile(const WCHAR* filename) {
 }
 
 void Logger_Log(LogLevel level, const WCHAR* module, const WCHAR* format, ...) {
-    if (level < g_config.level) return;
+    if (!format) return;
 
     EnterCriticalSection(&g_cs);
+    if (level < g_config.level) {
+        LeaveCriticalSection(&g_cs);
+        return;
+    }
 
     WCHAR message[1024];
     va_list args;
     va_start(args, format);
-    _vsnwprintf(message, 1024, format, args);
+    int formatResult = _vsnwprintf_s(message, _countof(message), _TRUNCATE, format, args);
     va_end(args);
+    if (formatResult < 0) {
+        size_t length = wcslen(message);
+        if (length >= 3) {
+            message[length - 3] = L'.';
+            message[length - 2] = L'.';
+            message[length - 1] = L'.';
+        }
+    }
 
     WCHAR logLine[2048];
-    FormatLogMessage(logLine, 2048, level, module, message);
+    FormatLogMessage(logLine, _countof(logLine), level, module, message);
 
     if (g_config.target & LOG_TARGET_CONSOLE) {
         SetConsoleColor(GetConsoleColor(level));
@@ -250,7 +290,7 @@ void Logger_Section(const WCHAR* title) {
     Logger_Separator();
 
     WCHAR formatted[256];
-    swprintf(formatted, 256, L"  %s  ", title);
+    _snwprintf_s(formatted, _countof(formatted), _TRUNCATE, L"  %s  ", title);
 
     if (g_config.target & LOG_TARGET_CONSOLE) {
         SetConsoleColor(FOREGROUND_BLUE | FOREGROUND_INTENSITY);
@@ -331,7 +371,7 @@ void Logger_Progress(const WCHAR* operation, int current, int total) {
 
     if (percent % 10 == 0 || current == total) {
         WCHAR message[256];
-        swprintf(message, 256, L"%s£º%d/%d£¨%d%%£©", operation, current, total, percent);
+        _snwprintf_s(message, _countof(message), _TRUNCATE, L"%s£º%d/%d£¨%d%%£©", operation, current, total, percent);
         Logger_Log(LOG_LEVEL_INFO, L"PROGRESS", L"%s", message);
     }
 }

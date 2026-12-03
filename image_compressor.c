@@ -120,7 +120,8 @@ IC_CompressionResult IC_EncodeOpaqueImageAsJpeg(
 	}
 
 	result = IWICBitmapFrameDecode_GetSize(sourceFrame, &width, &height);
-	if (FAILED(result) || width == 0 || height == 0 || width > UINT_MAX / 4) {
+	if (FAILED(result) || width == 0 || height == 0 || width > UINT_MAX / 4 ||
+		width > INT_MAX || height > INT_MAX) {
 		goto cleanup;
 	}
 
@@ -369,15 +370,17 @@ IC_CompressionResult IC_EncodeOversizedImageForPdf(
 
 	result = IWICBitmapFrameDecode_GetSize(sourceFrame, &width, &height);
 	if (FAILED(result) || width == 0 || height == 0 || width <= maximumSourceWidth ||
-		width > UINT_MAX / 4 || height > INT_MAX) {
+		width > UINT_MAX / 4 || width > INT_MAX || height > INT_MAX) {
 		if (SUCCEEDED(result) && width > 0 && height > 0 && width <= maximumSourceWidth) {
 			status = IC_COMPRESSION_SKIPPED;
 		}
 		goto cleanup;
 	}
 
+	double scaledHeight = ((double)height * targetWidth / width) + 0.5;
+	if (targetWidth > INT_MAX || scaledHeight > INT_MAX) goto cleanup;
 	outputWidth = targetWidth;
-	outputHeight = (UINT)(((double)height * targetWidth / width) + 0.5);
+	outputHeight = (UINT)scaledHeight;
 	if (outputHeight == 0) outputHeight = 1;
 	rowSize = width * 4;
 	row = (BYTE*)malloc(rowSize);

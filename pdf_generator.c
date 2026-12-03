@@ -14,23 +14,29 @@ void __stdcall pdf_error_handler(HPDF_STATUS error_no, HPDF_STATUS detail_no, vo
     LOG_ERROR(MODULE_PDF, L"PDF 库错误：0x%04X，详细信息：0x%04X", (unsigned int)error_no, (unsigned int)detail_no);
 }
 
-// Convert a Windows wide-character path to the active ANSI code page.
+// Convert a Windows path only when the active code page can represent every character.
 static char* WCharToLocalCodePage(const WCHAR* wstr) {
+    BOOL usedDefaultCharacter = FALSE;
+    UINT codePage = GetACP();
+    DWORD flags = codePage == CP_UTF8 ? WC_ERR_INVALID_CHARS : WC_NO_BEST_FIT_CHARS;
+    LPBOOL usedDefaultCharacterPointer = codePage == CP_UTF8 ? NULL : &usedDefaultCharacter;
     if (!wstr) return NULL;
-    
-    // libharu and stb_image use narrow paths in this code path.
-    int size = WideCharToMultiByte(CP_ACP, 0, wstr, -1, NULL, 0, NULL, NULL);
-    if (size <= 0) return NULL;
-    
-    char* str = (char*)malloc(size);
+
+    int size = WideCharToMultiByte(
+        codePage, flags, wstr, -1, NULL, 0, NULL, usedDefaultCharacterPointer);
+    if (size <= 0 || usedDefaultCharacter) return NULL;
+
+    char* str = (char*)malloc((size_t)size);
     if (!str) return NULL;
-    
-    int result = WideCharToMultiByte(CP_ACP, 0, wstr, -1, str, size, NULL, NULL);
-    if (result <= 0) {
+
+    usedDefaultCharacter = FALSE;
+    int result = WideCharToMultiByte(
+        codePage, flags, wstr, -1, str, size, NULL, usedDefaultCharacterPointer);
+    if (result <= 0 || usedDefaultCharacter) {
         free(str);
         return NULL;
     }
-    
+
     return str;
 }
 
@@ -58,12 +64,6 @@ static BOOL IsCompressionWorthwhile(ULONGLONG originalSize, ULONG compressedSize
     ULONGLONG requiredSavings = originalSize / 100 + (originalSize % 100 != 0);
     return originalSize - compressedSize >= requiredSavings;
 }
-
-typedef struct {
-    float jpegQuality;
-    BOOL resizeToA4;
-    BOOL showImageNames;
-} ImageSettings;
 
 static BOOL ParseJpegQuality(const WCHAR* value, int* quality) {
     int parsed = 0;
@@ -111,8 +111,8 @@ static BOOL WriteDefaultSettings(const WCHAR* path) {
     return WritePrivateProfileSectionW(L"ImageCompression", defaultSection, path);
 }
 
-static ImageSettings LoadImageSettings(void) {
-    ImageSettings settings = { 0.88f, FALSE, FALSE };
+static IC_ImageSettings LoadImageSettings(void) {
+    IC_ImageSettings settings = { 0.88f, FALSE, FALSE };
     WCHAR path[MAX_PATH];
     WCHAR qualityText[16];
     WCHAR resizeText[16];
@@ -122,8 +122,22 @@ static ImageSettings LoadImageSettings(void) {
     BOOL showImageNames;
 
     if (!GetSettingsPath(path, MAX_PATH)) {
-        LOG_WARN(MODULE_PDF, L"无法获取程序路径，将使用默认图片设置");
+        LOG_WARN(MODULE_PDF, L"无法获取配置文件路径，将使用默认图片设置");
         return settings;
+    }
+
+    DWORD attributes = GetFileAttributesW(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) {
+            LOG_WARN(MODULE_PDF, L"无法访问 MiniFoldPDF.ini，将使用默认图片设置");
+            return settings;
+        }
+        if (!WriteDefaultSettings(path)) {
+            LOG_WARN(MODULE_PDF, L"无法创建 MiniFoldPDF.ini，将使用默认图片设置");
+            return settings;
+        }
+        LOG_INFO(MODULE_PDF, L"已创建默认配置文件 MiniFoldPDF.ini");
     }
 
     GetPrivateProfileStringW(L"ImageCompression", L"JpegQuality", L"", qualityText,
@@ -132,34 +146,42 @@ static ImageSettings LoadImageSettings(void) {
         (DWORD)_countof(resizeText), path);
     GetPrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"", showImageNamesText,
         (DWORD)_countof(showImageNamesText), path);
-    if (ParseJpegQuality(qualityText, &quality) && ParseResizeSetting(resizeText, &resizeToA4)) {
-        settings.jpegQuality = (float)quality / 100.0f;
-        settings.resizeToA4 = resizeToA4;
-        if (*showImageNamesText && ParseResizeSetting(showImageNamesText, &showImageNames)) {
+
+    if (*qualityText) {
+        if (ParseJpegQuality(qualityText, &quality)) {
+            settings.jpegQuality = (float)quality / 100.0f;
+        }
+        else {
+            LOG_WARN(MODULE_PDF, L"JpegQuality 配置无效，将使用默认值 88");
+        }
+    }
+
+    if (*resizeText) {
+        if (ParseResizeSetting(resizeText, &resizeToA4)) {
+            settings.resizeToA4 = resizeToA4;
+        }
+        else {
+            LOG_WARN(MODULE_PDF, L"ResizeToA4 配置无效，将使用默认值 false");
+        }
+    }
+
+    if (*showImageNamesText) {
+        if (ParseResizeSetting(showImageNamesText, &showImageNames)) {
             settings.showImageNames = showImageNames;
         }
-        else if (!*showImageNamesText) {
-            if (!WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
-                LOG_WARN(MODULE_PDF, L"无法向 MiniFoldPDF.ini 添加 ShowImageNames，图片文件名显示保持关闭");
-            }
+        else {
+            LOG_WARN(MODULE_PDF, L"ShowImageNames 配置无效，将使用默认值 false");
         }
-        else if (!WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
-            LOG_WARN(MODULE_PDF, L"ShowImageNames 设置无效，图片文件名显示保持关闭");
-        }
-        return settings;
+    }
+    else if (attributes != INVALID_FILE_ATTRIBUTES &&
+        !WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
+        LOG_WARN(MODULE_PDF, L"无法向 MiniFoldPDF.ini 添加 ShowImageNames，将使用默认值 false");
     }
 
-    if (!WriteDefaultSettings(path)) {
-        LOG_WARN(MODULE_PDF, L"无法读取或创建 MiniFoldPDF.ini，将使用默认图片设置");
-    }
-    else {
-        LOG_INFO(MODULE_PDF, L"已创建默认配置文件 MiniFoldPDF.ini");
-    }
     return settings;
 }
-
-static ImageSettings GetEffectiveImageSettings(const IC_SettingsOverrides* settingsOverrides) {
-    ImageSettings settings = LoadImageSettings();
+IC_ImageSettings IC_LoadImageSettings(const IC_SettingsOverrides* settingsOverrides) {
+    IC_ImageSettings settings = LoadImageSettings();
     if (settingsOverrides) {
         if (settingsOverrides->hasJpegQuality) {
             settings.jpegQuality = (float)settingsOverrides->jpegQuality / 100.0f;
@@ -174,13 +196,18 @@ static ImageSettings GetEffectiveImageSettings(const IC_SettingsOverrides* setti
     return settings;
 }
 
-void IC_PrintImageSettings(const IC_SettingsOverrides* settingsOverrides) {
-    ImageSettings settings = GetEffectiveImageSettings(settingsOverrides);
+void IC_PrintResolvedImageSettings(const IC_ImageSettings* settings) {
+    if (!settings) return;
     wprintf(L"当前图片设置：\n");
-    wprintf(L"  JPEG 质量：%d%%\n", (int)(settings.jpegQuality * 100.0f + 0.5f));
-    wprintf(L"  缩放至 A4：%ls\n", settings.resizeToA4 ? L"是" : L"否");
-    wprintf(L"  显示图片文件名：%ls\n", settings.showImageNames ? L"是" : L"否");
+    wprintf(L"  JPEG 质量：%d%%\n", (int)(settings->jpegQuality * 100.0f + 0.5f));
+    wprintf(L"  缩放至 A4：%ls\n", settings->resizeToA4 ? L"是" : L"否");
+    wprintf(L"  显示图片文件名：%ls\n", settings->showImageNames ? L"是" : L"否");
     wprintf(L"\n");
+}
+
+void IC_PrintImageSettings(const IC_SettingsOverrides* settingsOverrides) {
+    IC_ImageSettings settings = IC_LoadImageSettings(settingsOverrides);
+    IC_PrintResolvedImageSettings(&settings);
 }
 
 static HPDF_Image TryLoadResizedImage(
@@ -306,7 +333,7 @@ static void AddImageToPdf(
     const DirectoryInfo* directory,
     const ImageInfo* imageInfo,
     BOOL compressionReady,
-    const ImageSettings* settings,
+    const IC_ImageSettings* settings,
     PdfGenerationStats* generationStats,
     DirectoryPdfStats* directoryStats) {
     WCHAR fullPath[IC_MAX_PATH];
@@ -380,7 +407,7 @@ static void AddDirectoryImages(
     HPDF_Doc pdf,
     const DirectoryInfo* directory,
     BOOL compressionReady,
-    const ImageSettings* settings,
+    const IC_ImageSettings* settings,
     PdfGenerationStats* generationStats,
     DirectoryPdfStats* directoryStats) {
     for (int i = 0; i < directory->imageCount; ++i) {
@@ -390,7 +417,7 @@ static void AddDirectoryImages(
     if (directory->imageCount > 0) wprintf(L"\n");
 }
 
-static void AdvanceSkippedDirectory(const DirectoryInfo* directory, const ImageSettings* settings,
+static void AdvanceSkippedDirectory(const DirectoryInfo* directory, const IC_ImageSettings* settings,
     PdfGenerationStats* generationStats) {
     // Keep progress consistent even when a PDF document cannot be created.
     for (int i = 0; i < directory->imageCount; ++i) {
@@ -429,15 +456,52 @@ static void SaveDirectoryPdf(
     free(localSavePath);
 }
 
+static BOOL BuildDirectoryPdfPath(
+    const WCHAR* directoryPath,
+    WCHAR* pdfPath,
+    size_t pdfPathCount,
+    WCHAR* directoryName,
+    size_t directoryNameCount) {
+    WCHAR normalizedPath[IC_MAX_PATH];
+    if (!directoryPath || directoryPath[0] == L'\0' || !pdfPath || !directoryName ||
+        wcscpy_s(normalizedPath, _countof(normalizedPath), directoryPath) != 0) {
+        return FALSE;
+    }
+
+    size_t pathLength = wcslen(normalizedPath);
+    while (pathLength > 1 &&
+        (normalizedPath[pathLength - 1] == L'\\' || normalizedPath[pathLength - 1] == L'/') &&
+        !(pathLength == 3 && normalizedPath[1] == L':')) {
+        normalizedPath[--pathLength] = L'\0';
+    }
+
+    const WCHAR* lastSlash = wcsrchr(normalizedPath, L'\\');
+    const WCHAR* lastForwardSlash = wcsrchr(normalizedPath, L'/');
+    if (lastForwardSlash && (!lastSlash || lastForwardSlash > lastSlash)) lastSlash = lastForwardSlash;
+    const WCHAR* name = lastSlash ? lastSlash + 1 : normalizedPath;
+    if (!*name) name = L"root";
+    if (wcscpy_s(directoryName, directoryNameCount, name) != 0) return FALSE;
+
+    BOOL hasTrailingSeparator =
+        normalizedPath[pathLength - 1] == L'\\' || normalizedPath[pathLength - 1] == L'/';
+    int written = swprintf_s(pdfPath, pdfPathCount,
+        hasTrailingSeparator ? L"%s%s.pdf" : L"%s\\%s.pdf", normalizedPath, directoryName);
+    return written >= 0;
+}
+
 static void GenerateDirectoryPdf(
     const DirectoryInfo* directory,
     BOOL compressionReady,
-    const ImageSettings* settings,
+    const IC_ImageSettings* settings,
     PdfGenerationStats* generationStats) {
-    const WCHAR* lastSlash = wcsrchr(directory->path, L'\\');
-    const WCHAR* directoryName = lastSlash ? lastSlash + 1 : directory->path;
     WCHAR pdfPath[IC_MAX_PATH];
-    swprintf(pdfPath, IC_MAX_PATH, L"%s\\%s.pdf", directory->path, directoryName);
+    WCHAR directoryName[IC_MAX_FILENAME];
+    if (!BuildDirectoryPdfPath(directory->path, pdfPath, _countof(pdfPath),
+        directoryName, _countof(directoryName))) {
+        LOG_ERROR(MODULE_PDF, L"PDF 文件路径过长或无效，已跳过目录");
+        AdvanceSkippedDirectory(directory, settings, generationStats);
+        return;
+    }
 
     HPDF_Doc pdf = HPDF_New(pdf_error_handler, NULL);
     if (!pdf) {
@@ -455,10 +519,17 @@ static void GenerateDirectoryPdf(
 }
 
 void IC_GeneratePDFs(const ImageCollector* collector, const IC_SettingsOverrides* settingsOverrides) {
-    if (!collector) return;
+    IC_ImageSettings settings = IC_LoadImageSettings(settingsOverrides);
+    IC_GeneratePDFsWithSettings(collector, &settings);
+}
+
+void IC_GeneratePDFsWithSettings(
+    const ImageCollector* collector,
+    const IC_ImageSettings* settings) {
+    if (!collector || !settings) return;
 
     ULONGLONG startTime = GetTickCount64();
-    ImageSettings imageSettings = GetEffectiveImageSettings(settingsOverrides);
+    IC_ImageSettings imageSettings = *settings;
     PdfGenerationStats stats = { 0 };
     stats.totalImages = collector->totalImages;
 

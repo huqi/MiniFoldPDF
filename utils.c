@@ -54,7 +54,10 @@ BOOL GetPathInput(WCHAR* path, int maxSize, const WCHAR* prompt) {
     path[0] = L'\0';
 
     // 使用 _getws（比 fgetws 更可靠）
-    if (!_getws(path, maxSize, stdin)) {
+    if (!fgetws(path, maxSize, stdin)) {
+        return FALSE;
+    }
+    if (!wcschr(path, L'\n') && !feof(stdin)) {
         return FALSE;
     }
 
@@ -63,7 +66,8 @@ BOOL GetPathInput(WCHAR* path, int maxSize, const WCHAR* prompt) {
 
     // 如果是空输入，使用当前目录
     if (path[0] == L'\0') {
-        if (!GetCurrentDirectoryW(maxSize, path)) {
+        DWORD pathLength = GetCurrentDirectoryW((DWORD)maxSize, path);
+        if (pathLength == 0 || pathLength >= (DWORD)maxSize) {
             return FALSE;
         }
     }

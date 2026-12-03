@@ -70,18 +70,6 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
-    <ExternalIncludePath>D:\Dropbox\DevProjects\C\MiniFoldPDF\ImageMagick-7.1.2-13-Q16\include;$(ExternalIncludePath)</ExternalIncludePath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
-    <ExternalIncludePath>D:\Dropbox\DevProjects\C\MiniFoldPDF\ImageMagick-7.1.2-13-Q16\include;$(ExternalIncludePath)</ExternalIncludePath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
-    <ExternalIncludePath>D:\Dropbox\DevProjects\C\MiniFoldPDF\ImageMagick-7.1.2-13-Q16\include;$(ExternalIncludePath)</ExternalIncludePath>
-  </PropertyGroup>
-  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
-    <ExternalIncludePath>D:\Dropbox\DevProjects\C\MiniFoldPDF\ImageMagick-7.1.2-13-Q16\include;$(ExternalIncludePath)</ExternalIncludePath>
-  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -182,6 +170,7 @@
   <ItemGroup>
     <None Include=".gitignore" />
     <None Include="MiniFoldPDF.ico" />
+    <None Include="tests\SmokeTests.ps1" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="MiniFoldPDF.rc" />
