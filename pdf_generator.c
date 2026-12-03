@@ -198,11 +198,12 @@ IC_ImageSettings IC_LoadImageSettings(const IC_SettingsOverrides* settingsOverri
 
 void IC_PrintResolvedImageSettings(const IC_ImageSettings* settings) {
     if (!settings) return;
+    wprintf(L"  ------------------------------------------------------------\n");
     wprintf(L"当前图片设置：\n");
     wprintf(L"  JPEG 质量：%d%%\n", (int)(settings->jpegQuality * 100.0f + 0.5f));
     wprintf(L"  缩放至 A4：%ls\n", settings->resizeToA4 ? L"是" : L"否");
     wprintf(L"  显示图片文件名：%ls\n", settings->showImageNames ? L"是" : L"否");
-    wprintf(L"\n");
+    wprintf(L"  ------------------------------------------------------------\n\n");
 }
 
 void IC_PrintImageSettings(const IC_SettingsOverrides* settingsOverrides) {

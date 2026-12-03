@@ -317,9 +317,9 @@ void Logger_Banner(const WCHAR* title) {
     if (canColor) {
         SetConsoleTextAttribute(console, FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY);
     }
-    wprintf(L"\n  +--------------------------------------------------+\n");
-    wprintf(L"  |  %-46.46s  |\n", title);
-    wprintf(L"  +--------------------------------------------------+\n\n");
+    wprintf(L"\n  ============================================================\n");
+    wprintf(L"  %s\n", title);
+    wprintf(L"  ============================================================\n\n");
     if (canColor) SetConsoleTextAttribute(console, info.wAttributes);
     fflush(stdout);
     LeaveCriticalSection(&g_cs);
@@ -356,13 +356,16 @@ void Logger_Progress(const WCHAR* operation, int current, int total) {
         const int barWidth = 28;
         int filled = (percent * barWidth) / 100;
 
-        wprintf(L"\r  %-14.14s [", operation);
+        wprintf(L"\r  %s [", operation);
         if (canColor) SetConsoleTextAttribute(console, FOREGROUND_GREEN | FOREGROUND_INTENSITY);
-        for (int i = 0; i < filled; ++i) wprintf(L"#");
-        if (canColor) SetConsoleTextAttribute(console, FOREGROUND_INTENSITY);
-        for (int i = filled; i < barWidth; ++i) wprintf(L"-");
+        for (int i = 0; i < filled; ++i) wprintf(L"=");
+        if (filled < barWidth) {
+            if (canColor) SetConsoleTextAttribute(console, FOREGROUND_INTENSITY);
+            wprintf(L">");
+        }
         if (canColor) SetConsoleTextAttribute(console, info.wAttributes);
-        wprintf(L"] %3d%%  %d/%d", percent, current, total);
+        for (int i = filled + (filled < barWidth); i < barWidth; ++i) wprintf(L".");
+        wprintf(L"] %3d%%  (%d/%d)", percent, current, total);
         if (current == total) wprintf(L"\n");
         fflush(stdout);
     }
