@@ -208,7 +208,29 @@ static void RecursiveScanDirectoryW(ImageCollector* collector, const WCHAR* path
 
 // ==================== API 函数实现 ====================
 
-// 创建图片收集器
+// Release prior scan data before collecting another root.
+static void ResetCollectedImages(ImageCollector* collector) {
+    for (int i = 0; i < collector->dirCount; i++) {
+        if (collector->directories[i].images) {
+            free(collector->directories[i].images);
+        }
+        collector->directories[i].path[0] = L'\0';
+        collector->directories[i].images = NULL;
+        collector->directories[i].imageCount = 0;
+    }
+    collector->dirCount = 0;
+    collector->totalImages = 0;
+}
+
+static void SortCollectedImages(ImageCollector* collector) {
+    for (int i = 0; i < collector->dirCount; i++) {
+        if (collector->directories[i].imageCount > 0) {
+            SortImagesNaturalW(&collector->directories[i]);
+        }
+    }
+}
+
+// Allocate the collector and its fixed-capacity directory table.
 ImageCollector* IC_Create(void) {
     ImageCollector* collector = (ImageCollector*)calloc(1, sizeof(ImageCollector));
     if (!collector) {
@@ -262,27 +284,14 @@ int IC_CollectImages(ImageCollector* collector, const WCHAR* rootPath) {
     LOG_INFO(MODULE_IMAGE_COLLECTOR, L"开始收集图片，根目录: %s", rootPath);
     Logger_Separator();
 
-    for (int i = 0; i < collector->dirCount; i++) {
-        if (collector->directories[i].images) {
-            free(collector->directories[i].images);
-        }
-        collector->directories[i].path[0] = L'\0';
-        collector->directories[i].images = NULL;
-        collector->directories[i].imageCount = 0;
-    }
-    collector->dirCount = 0;
-    collector->totalImages = 0;
+    ResetCollectedImages(collector);
 
     wcsncpy(collector->rootPath, rootPath, IC_MAX_PATH - 1);
     collector->rootPath[IC_MAX_PATH - 1] = L'\0';
 
     RecursiveScanDirectoryW(collector, rootPath);
 
-    for (int i = 0; i < collector->dirCount; i++) {
-        if (collector->directories[i].imageCount > 0) {
-            SortImagesNaturalW(&collector->directories[i]);
-        }
-    }
+    SortCollectedImages(collector);
 
     LOG_INFO(MODULE_IMAGE_COLLECTOR,
         L"图片收集完成，共 %d 个目录，%d 张图片",
@@ -401,6 +410,29 @@ static BOOL InitLogger(void) {
 }
 
 
+static BOOL ResolveScanPath(const WCHAR* rootPath, BOOL interactive, WCHAR* path, size_t pathCount) {
+    path[0] = L'\0';
+    if (rootPath && rootPath[0]) {
+        if (wcscpy_s(path, pathCount, rootPath) != 0) {
+            LOG_ERROR(MODULE_IC, L"文件夹路径无效");
+            return FALSE;
+        }
+    }
+    else if (!interactive && !GetCurrentDirectoryW((DWORD)pathCount, path)) {
+        LOG_ERROR(MODULE_IC, L"无法获取当前文件夹路径");
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+static void PrintScanSummary(const ImageCollector* collector) {
+    wprintf(L"\n========== \x56FE\x7247\x626B\x63CF\x6458\x8981 ==========\n");
+    wprintf(L"\x6839\x76EE\x5F55\xFF1A%ls\n", collector->rootPath);
+    wprintf(L"\x76EE\x5F55\xFF1A%d \x4E2A\xFF0C\x56FE\x7247\xFF1A%d \x5F20\n",
+        collector->dirCount, collector->totalImages);
+}
+
 int IC_Test(const WCHAR* rootPath, BOOL interactive, const IC_SettingsOverrides* settingsOverrides) {
     int exitCode = 0;
     // 初始化日志系统
@@ -409,7 +441,7 @@ int IC_Test(const WCHAR* rootPath, BOOL interactive, const IC_SettingsOverrides*
         return 1;
     }
 
-    Logger_Banner(L"MiniFoldPDF | Image to PDF");
+    Logger_Banner(L"MiniFoldPDF | 图片转 PDF");
     IC_PrintImageSettings(settingsOverrides);
     Logger_Section(L"图片收集器启动");
     LOG_INFO(MODULE_IC, L"程序开始运行");
@@ -425,17 +457,8 @@ int IC_Test(const WCHAR* rootPath, BOOL interactive, const IC_SettingsOverrides*
     LOG_INFO(MODULE_IC, L"图片收集器创建成功");
 
     // 输入目录路径
-    WCHAR path[MAX_PATH] = L"";
-    if (rootPath && rootPath[0]) {
-        if (wcscpy_s(path, _countof(path), rootPath) != 0) {
-            LOG_ERROR(MODULE_IC, L"Invalid folder path");
-            IC_Destroy(collector);
-            Logger_Shutdown();
-            return 1;
-        }
-    }
-    else if (!interactive && !GetCurrentDirectoryW(_countof(path), path)) {
-        LOG_ERROR(MODULE_IC, L"Could not determine the current folder");
+    WCHAR path[MAX_PATH];
+    if (!ResolveScanPath(rootPath, interactive, path, _countof(path))) {
         IC_Destroy(collector);
         Logger_Shutdown();
         return 1;
@@ -481,10 +504,7 @@ int IC_Test(const WCHAR* rootPath, BOOL interactive, const IC_SettingsOverrides*
         Logger_Separator();
 
         // 打印摘要
-        wprintf(L"\n========== \x56FE\x7247\x626B\x63CF\x6458\x8981 ==========\n");
-        wprintf(L"\x6839\x76EE\x5F55\xFF1A%ls\n", collector->rootPath);
-        wprintf(L"\x76EE\x5F55\xFF1A%d \x4E2A\xFF0C\x56FE\x7247\xFF1A%d \x5F20\n",
-            collector->dirCount, collector->totalImages);
+        PrintScanSummary(collector);
 
     }
 

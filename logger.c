@@ -38,12 +38,12 @@ static void GetCurrentTimeString(WCHAR* buffer, int bufferSize) {
 
 static const WCHAR* GetLevelString(LogLevel level) {
     switch (level) {
-    case LOG_LEVEL_DEBUG: return L"DEBUG";
-    case LOG_LEVEL_INFO:  return L"INFO";
-    case LOG_LEVEL_WARN:  return L"WARN";
-    case LOG_LEVEL_ERROR: return L"ERROR";
-    case LOG_LEVEL_FATAL: return L"FATAL";
-    default: return L"UNKNOWN";
+    case LOG_LEVEL_DEBUG: return L"调试";
+    case LOG_LEVEL_INFO:  return L"信息";
+    case LOG_LEVEL_WARN:  return L"警告";
+    case LOG_LEVEL_ERROR: return L"错误";
+    case LOG_LEVEL_FATAL: return L"严重";
+    default: return L"未知";
     }
 }
 
@@ -292,7 +292,7 @@ void Logger_CurrentItem(const WCHAR* itemName) {
     HANDLE console = GetStdHandle(STD_OUTPUT_HANDLE);
     CONSOLE_SCREEN_BUFFER_INFO info;
     BOOL canColor = g_config.useColor && GetConsoleScreenBufferInfo(console, &info);
-    wprintf(L"\n  > Processing: ");
+    wprintf(L"\n  > 正在处理：");
     if (canColor) SetConsoleTextAttribute(console, FOREGROUND_GREEN | FOREGROUND_BLUE | FOREGROUND_INTENSITY);
     wprintf(L"%s", itemName);
     if (canColor) SetConsoleTextAttribute(console, info.wAttributes);
@@ -331,7 +331,7 @@ void Logger_Progress(const WCHAR* operation, int current, int total) {
 
     if (percent % 10 == 0 || current == total) {
         WCHAR message[256];
-        swprintf(message, 256, L"%s: %d/%d (%d%%)", operation, current, total, percent);
+        swprintf(message, 256, L"%s：%d/%d（%d%%）", operation, current, total, percent);
         Logger_Log(LOG_LEVEL_INFO, L"PROGRESS", L"%s", message);
     }
 }
