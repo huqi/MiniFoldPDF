@@ -1,4 +1,4 @@
-ï»¿// main.c
+// main.c
 #include "image_collector.h"
 #include <shellapi.h>
 #include <wchar.h>
@@ -8,10 +8,10 @@
 #pragma comment(lib, "Shell32.lib")
 
 static void PrintUsage(void) {
-    wprintf(L"\u7528\u6CD5\uFF1AMiniFoldPDF [--jpeg-quality 1-100] [--resize-to-a4 true|false] "
-        L"[--show-image-names true|false] [\u6587\u4EF6\u5939\u8DEF\u5F84]\n"
-        L"\u672A\u6307\u5B9A\u7684\u8BBE\u7F6E\u5C06\u4ECE MiniFoldPDF.ini \u4E2D\u8BFB\u53D6\u3002\n"
-        L"\u6307\u5B9A\u9009\u9879\u4F46\u672A\u63D0\u4F9B\u6587\u4EF6\u5939\u8DEF\u5F84\u65F6\uFF0C\u5C06\u4F7F\u7528\u5F53\u524D\u6587\u4EF6\u5939\u3002\n");
+    wprintf(L"ÓÃ·¨£ºMiniFoldPDF [--jpeg-quality 1-100] [--resize-to-a4 true|false] "
+        L"[--show-image-names true|false] [ÎÄ¼þ¼ÐÂ·¾¶]\n"
+        L"Î´Ö¸¶¨µÄÉèÖÃ½«´Ó MiniFoldPDF.ini ÖÐ¶ÁÈ¡¡£\n"
+        L"Ö¸¶¨Ñ¡Ïîµ«Î´Ìá¹©ÎÄ¼þ¼ÐÂ·¾¶Ê±£¬½«Ê¹ÓÃµ±Ç°ÎÄ¼þ¼Ð¡£\n");
 }
 
 static BOOL ParseQuality(const WCHAR* value, int* quality) {
@@ -144,7 +144,7 @@ int main(void) {
     int argumentCount = 0;
     LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argumentCount);
     if (!arguments) {
-        fwprintf(stderr, L"\u65E0\u6CD5\u8BFB\u53D6\u547D\u4EE4\u884C\u53C2\u6570\u3002\n");
+        fwprintf(stderr, L"ÎÞ·¨¶ÁÈ¡ÃüÁîÐÐ²ÎÊý¡£\n");
         return 1;
     }
 
@@ -156,13 +156,13 @@ int main(void) {
         return 0;
     }
     if (parseResult == COMMAND_LINE_INVALID) {
-        fwprintf(stderr, L"\u547D\u4EE4\u884C\u53C2\u6570\u65E0\u6548\u3002\n");
+        fwprintf(stderr, L"ÃüÁîÐÐ²ÎÊýÎÞÐ§¡£\n");
         PrintUsage();
         LocalFree(arguments);
         return 2;
     }
     if (options.hasFolder && !IsValidFolder(options.folder)) {
-        fwprintf(stderr, L"\u6587\u4EF6\u5939\u4E0D\u5B58\u5728\u6216\u8DEF\u5F84\u4E0D\u662F\u76EE\u5F55\uFF1A%ls\n", options.folder);
+        fwprintf(stderr, L"ÎÄ¼þ¼Ð²»´æÔÚ»òÂ·¾¶²»ÊÇÄ¿Â¼£º%ls\n", options.folder);
         LocalFree(arguments);
         return 2;
     }

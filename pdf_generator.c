@@ -11,7 +11,7 @@
 
 // libharu error callback.
 void __stdcall pdf_error_handler(HPDF_STATUS error_no, HPDF_STATUS detail_no, void* user_data) {
-    LOG_ERROR(MODULE_PDF, L"PDF \u5E93\u9519\u8BEF\uFF1A0x%04X\uFF0C\u8BE6\u7EC6\u4FE1\u606F\uFF1A0x%04X", (unsigned int)error_no, (unsigned int)detail_no);
+    LOG_ERROR(MODULE_PDF, L"PDF 库错误：0x%04X，详细信息：0x%04X", (unsigned int)error_no, (unsigned int)detail_no);
 }
 
 // Convert a Windows wide-character path to the active ANSI code page.
@@ -122,7 +122,7 @@ static ImageSettings LoadImageSettings(void) {
     BOOL showImageNames;
 
     if (!GetSettingsPath(path, MAX_PATH)) {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u83B7\u53D6\u7A0B\u5E8F\u8DEF\u5F84\uFF0C\u5C06\u4F7F\u7528\u9ED8\u8BA4\u56FE\u7247\u8BBE\u7F6E");
+        LOG_WARN(MODULE_PDF, L"无法获取程序路径，将使用默认图片设置");
         return settings;
     }
 
@@ -140,20 +140,20 @@ static ImageSettings LoadImageSettings(void) {
         }
         else if (!*showImageNamesText) {
             if (!WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
-                LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u5411 MiniFoldPDF.ini \u6DFB\u52A0 ShowImageNames\uFF0C\u56FE\u7247\u6587\u4EF6\u540D\u663E\u793A\u4FDD\u6301\u5173\u95ED");
+                LOG_WARN(MODULE_PDF, L"无法向 MiniFoldPDF.ini 添加 ShowImageNames，图片文件名显示保持关闭");
             }
         }
         else if (!WritePrivateProfileStringW(L"ImageCompression", L"ShowImageNames", L"false", path)) {
-            LOG_WARN(MODULE_PDF, L"ShowImageNames \u8BBE\u7F6E\u65E0\u6548\uFF0C\u56FE\u7247\u6587\u4EF6\u540D\u663E\u793A\u4FDD\u6301\u5173\u95ED");
+            LOG_WARN(MODULE_PDF, L"ShowImageNames 设置无效，图片文件名显示保持关闭");
         }
         return settings;
     }
 
     if (!WriteDefaultSettings(path)) {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u8BFB\u53D6\u6216\u521B\u5EFA MiniFoldPDF.ini\uFF0C\u5C06\u4F7F\u7528\u9ED8\u8BA4\u56FE\u7247\u8BBE\u7F6E");
+        LOG_WARN(MODULE_PDF, L"无法读取或创建 MiniFoldPDF.ini，将使用默认图片设置");
     }
     else {
-        LOG_INFO(MODULE_PDF, L"\u5DF2\u521B\u5EFA\u9ED8\u8BA4\u914D\u7F6E\u6587\u4EF6 MiniFoldPDF.ini");
+        LOG_INFO(MODULE_PDF, L"已创建默认配置文件 MiniFoldPDF.ini");
     }
     return settings;
 }
@@ -176,10 +176,10 @@ static ImageSettings GetEffectiveImageSettings(const IC_SettingsOverrides* setti
 
 void IC_PrintImageSettings(const IC_SettingsOverrides* settingsOverrides) {
     ImageSettings settings = GetEffectiveImageSettings(settingsOverrides);
-    wprintf(L"\u5F53\u524D\u56FE\u7247\u8BBE\u7F6E\uFF1A\n");
-    wprintf(L"  JPEG \u8D28\u91CF\uFF1A%d%%\n", (int)(settings.jpegQuality * 100.0f + 0.5f));
-    wprintf(L"  \u7F29\u653E\u81F3 A4\uFF1A%ls\n", settings.resizeToA4 ? L"\u662F" : L"\u5426");
-    wprintf(L"  \u663E\u793A\u56FE\u7247\u6587\u4EF6\u540D\uFF1A%ls\n", settings.showImageNames ? L"\u662F" : L"\u5426");
+    wprintf(L"当前图片设置：\n");
+    wprintf(L"  JPEG 质量：%d%%\n", (int)(settings.jpegQuality * 100.0f + 0.5f));
+    wprintf(L"  缩放至 A4：%ls\n", settings.resizeToA4 ? L"是" : L"否");
+    wprintf(L"  显示图片文件名：%ls\n", settings.showImageNames ? L"是" : L"否");
     wprintf(L"\n");
 }
 
@@ -199,7 +199,7 @@ static HPDF_Image TryLoadResizedImage(
         path, 595, 655, jpegQuality, &imageData, &imageSize, &isPng, &resizedWidth, &resizedHeight);
 
     if (result == IC_COMPRESSION_FAILED) {
-        LOG_WARN(MODULE_PDF, L"\u56FE\u7247\u7F29\u653E\u5931\u8D25\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_WARN(MODULE_PDF, L"图片缩放失败，将保留原图：%ls", fileName);
         return NULL;
     }
     if (result == IC_COMPRESSION_SKIPPED) return NULL;
@@ -213,10 +213,10 @@ static HPDF_Image TryLoadResizedImage(
             *originalSizeOut = originalSize;
             *resizedSizeOut = imageSize;
         }
-        LOG_DEBUG(MODULE_PDF, L"\u56FE\u7247\u5DF2\u7F29\u653E\u4E3A %u x %u\uFF1A%ls", resizedWidth, resizedHeight, fileName);
+        LOG_DEBUG(MODULE_PDF, L"图片已缩放为 %u x %u：%ls", resizedWidth, resizedHeight, fileName);
     }
     else {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u5C06\u7F29\u653E\u540E\u7684\u56FE\u7247\u52A0\u5165 PDF\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_WARN(MODULE_PDF, L"无法将缩放后的图片加入 PDF，将保留原图：%ls", fileName);
     }
     free(imageData);
     return image;
@@ -237,23 +237,23 @@ static HPDF_Image TryLoadCompressedImage(
     IC_CompressionResult result = IC_EncodeOpaqueImageAsJpeg(path, jpegQuality, &jpegData, &jpegSize);
 
     if (result == IC_COMPRESSION_FAILED) {
-        LOG_WARN(MODULE_PDF, L"\u56FE\u7247\u538B\u7F29\u5931\u8D25\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_WARN(MODULE_PDF, L"图片压缩失败，将保留原图：%ls", fileName);
         return NULL;
     }
     if (result == IC_COMPRESSION_SKIPPED) {
-        LOG_DEBUG(MODULE_PDF, L"\u56FE\u7247\u5305\u542B\u900F\u660E\u533A\u57DF\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_DEBUG(MODULE_PDF, L"图片包含透明区域，将保留原图：%ls", fileName);
         return NULL;
     }
 
     ULONGLONG originalSize = 0;
     if (!GetImageFileSize(path, &originalSize)) {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u8BFB\u53D6\u539F\u56FE\u5927\u5C0F\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_WARN(MODULE_PDF, L"无法读取原图大小，将保留原图：%ls", fileName);
         free(jpegData);
         return NULL;
     }
 
     if (!IsCompressionWorthwhile(originalSize, jpegSize)) {
-        LOG_DEBUG(MODULE_PDF, L"\u538B\u7F29\u8282\u7701\u4E0D\u8DB3 1%%\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_DEBUG(MODULE_PDF, L"压缩节省不足 1%%，将保留原图：%ls", fileName);
         free(jpegData);
         return NULL;
     }
@@ -264,7 +264,7 @@ static HPDF_Image TryLoadCompressedImage(
         if (compressedSizeOut) *compressedSizeOut = jpegSize;
     }
     else {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u5C06\u538B\u7F29\u56FE\u7247\u52A0\u5165 PDF\uFF0C\u5C06\u4FDD\u7559\u539F\u56FE\uFF1A%ls", fileName);
+        LOG_WARN(MODULE_PDF, L"无法将压缩图片加入 PDF，将保留原图：%ls", fileName);
     }
 
     free(jpegData);
@@ -317,9 +317,9 @@ static void AddImageToPdf(
 
     char* localPath = WCharToLocalCodePage(fullPath);
     if (!localPath) {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u8F6C\u6362\u6587\u4EF6\u8DEF\u5F84\uFF1A%ls", fullPath);
+        LOG_WARN(MODULE_PDF, L"无法转换文件路径：%ls", fullPath);
         generationStats->processedImages++;
-        Logger_Progress(L"PDF \u5904\u7406\u8FDB\u5EA6", generationStats->processedImages, generationStats->totalImages);
+        Logger_Progress(L"PDF 处理进度", generationStats->processedImages, generationStats->totalImages);
         return;
     }
 
@@ -368,12 +368,12 @@ static void AddImageToPdf(
         }
     }
     else {
-        LOG_WARN(MODULE_PDF, L"\u65E0\u6CD5\u52A0\u8F7D\u56FE\u7247\uFF1A%ls", imageInfo->fileName);
+        LOG_WARN(MODULE_PDF, L"无法加载图片：%ls", imageInfo->fileName);
     }
 
     free(localPath);
     generationStats->processedImages++;
-    Logger_Progress(L"PDF \u5904\u7406\u8FDB\u5EA6", generationStats->processedImages, generationStats->totalImages);
+    Logger_Progress(L"PDF 处理进度", generationStats->processedImages, generationStats->totalImages);
 }
 
 static void AddDirectoryImages(
@@ -398,7 +398,7 @@ static void AdvanceSkippedDirectory(const DirectoryInfo* directory, const ImageS
             Logger_CurrentItem(directory->images[i].fileName);
         }
         generationStats->processedImages++;
-        Logger_Progress(L"PDF \u5904\u7406\u8FDB\u5EA6", generationStats->processedImages, generationStats->totalImages);
+        Logger_Progress(L"PDF 处理进度", generationStats->processedImages, generationStats->totalImages);
     }
     wprintf(L"\n");
 }
@@ -410,13 +410,13 @@ static void SaveDirectoryPdf(
     PdfGenerationStats* generationStats) {
     char* localSavePath = WCharToLocalCodePage(pdfPath);
     if (!localSavePath) {
-        LOG_ERROR(MODULE_PDF, L"\u65E0\u6CD5\u8F6C\u6362 PDF \u6587\u4EF6\u8DEF\u5F84\uFF1A%ls", pdfPath);
+        LOG_ERROR(MODULE_PDF, L"无法转换 PDF 文件路径：%ls", pdfPath);
         return;
     }
 
     if (HPDF_SaveToFile(pdf, localSavePath) == HPDF_OK) {
         // Failed saves are excluded from the completed-PDF totals.
-        wprintf(L"  PDF \u5DF2\u751F\u6210\uFF1A%ls\n", pdfPath);
+        wprintf(L"  PDF 已生成：%ls\n", pdfPath);
         generationStats->generatedPdfs++;
         generationStats->includedImages += directoryStats->includedImages;
         generationStats->compressedImages += directoryStats->compressedImages;
@@ -424,7 +424,7 @@ static void SaveDirectoryPdf(
         generationStats->compressedBytes += directoryStats->compressedBytes;
     }
     else {
-        LOG_ERROR(MODULE_PDF, L"\u65E0\u6CD5\u4FDD\u5B58 PDF\uFF1A%ls", pdfPath);
+        LOG_ERROR(MODULE_PDF, L"无法保存 PDF：%ls", pdfPath);
     }
     free(localSavePath);
 }
@@ -441,13 +441,13 @@ static void GenerateDirectoryPdf(
 
     HPDF_Doc pdf = HPDF_New(pdf_error_handler, NULL);
     if (!pdf) {
-        LOG_ERROR(MODULE_PDF, L"\u65E0\u6CD5\u4E3A\u6587\u4EF6\u5939\u521B\u5EFA PDF\uFF1A%ls", directoryName);
+        LOG_ERROR(MODULE_PDF, L"无法为文件夹创建 PDF：%ls", directoryName);
         AdvanceSkippedDirectory(directory, settings, generationStats);
         return;
     }
 
     HPDF_SetCompressionMode(pdf, HPDF_COMP_ALL);
-    wprintf(L"\n\u6B63\u5728\u751F\u6210 PDF\uFF1A%ls\n", directoryName);
+    wprintf(L"\n正在生成 PDF：%ls\n", directoryName);
     DirectoryPdfStats directoryStats = { 0 };
     AddDirectoryImages(pdf, directory, compressionReady, settings, generationStats, &directoryStats);
     SaveDirectoryPdf(pdf, pdfPath, &directoryStats, generationStats);
@@ -464,7 +464,7 @@ void IC_GeneratePDFs(const ImageCollector* collector, const IC_SettingsOverrides
 
     BOOL compressionReady = IC_ImageCompressionInitialize();
     if (!compressionReady) {
-        LOG_WARN(MODULE_PDF, L"\u56FE\u7247\u538B\u7F29\u521D\u59CB\u5316\u5931\u8D25\uFF0C\u5C06\u4F7F\u7528\u539F\u56FE");
+        LOG_WARN(MODULE_PDF, L"图片压缩初始化失败，将使用原图");
     }
 
     for (int d = 0; d < collector->dirCount; d++) {
@@ -479,24 +479,24 @@ void IC_GeneratePDFs(const ImageCollector* collector, const IC_SettingsOverrides
     }
 
     ULONGLONG elapsedMilliseconds = GetTickCount64() - startTime;
-    Logger_Banner(L"PDF \u751F\u6210\u5B8C\u6210");
-    wprintf(L"\u76EE\u5F55\uFF1A%d \u4E2A\uFF08\u5176\u4E2D\u542B\u56FE\u7247 %d \u4E2A\uFF09\n",
+    Logger_Banner(L"PDF 生成完成");
+    wprintf(L"目录：%d 个（其中含图片 %d 个）\n",
         collector->dirCount, stats.imageDirectories);
-    wprintf(L"\u56FE\u7247\uFF1A%d/%d \u5F20\u6210\u529F\u52A0\u5165 PDF\n",
+    wprintf(L"图片：%d/%d 张成功加入 PDF\n",
         stats.includedImages, collector->totalImages);
-    wprintf(L"PDF\uFF1A%d \u4E2A\n", stats.generatedPdfs);
+    wprintf(L"PDF：%d 个\n", stats.generatedPdfs);
 
     if (stats.originalCompressedBytes > 0) {
         double reductionPercent =
             (double)(stats.originalCompressedBytes - stats.compressedBytes) * 100.0 /
             (double)stats.originalCompressedBytes;
-        wprintf(L"\u538B\u7F29\u56FE\u7247\uFF1A%d \u5F20\uFF1B\u603B\u4F53\u8282\u7701 %.1f%%\uFF08%.2f MB -> %.2f MB\uFF09\n",
+        wprintf(L"压缩图片：%d 张；总体节省 %.1f%%（%.2f MB -> %.2f MB）\n",
             stats.compressedImages, reductionPercent,
             (double)stats.originalCompressedBytes / (1024.0 * 1024.0),
             (double)stats.compressedBytes / (1024.0 * 1024.0));
     }
     else {
-        wprintf(L"\u538B\u7F29\u56FE\u7247\uFF1A" L"0 \u5F20\uFF1B\u6CA1\u6709\u53EF\u7EDF\u8BA1\u7684\u538B\u7F29\u8282\u7701\n");
+        wprintf(L"压缩图片：" L"0 张；没有可统计的压缩节省\n");
     }
-    wprintf(L"PDF \u751F\u6210\u8017\u65F6\uFF1A%.2f \u79D2\n", (double)elapsedMilliseconds / 1000.0);
+    wprintf(L"PDF 生成耗时：%.2f 秒\n", (double)elapsedMilliseconds / 1000.0);
 }
